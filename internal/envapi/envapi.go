@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/url"
 	"time"
 
 	"github.com/ethersphere/bee/v2/pkg/node"
@@ -27,21 +28,14 @@ const (
 	shutdownTimeout = 5 * time.Second
 )
 
+type Api struct {
+	bee    *node.Bee
+	beeURL *url.URL // base URL of the bee API that proxied routes forward to
+}
+
 // Flags registers the envelope's flags onto bee's start command.
 func Flags(fs *pflag.FlagSet) {
 	fs.String(optionEnvelopeAPIAddr, defaultEnvelopeAPIAddr, "envelope high-level API listen address")
-}
-
-// newRouter builds the envelope's HTTP routes. The node handle is captured for
-// future high-level handlers; the PoC exposes a single test route that does not
-// depend on the node (so it may be nil in tests).
-func newRouter(b *node.Bee) http.Handler {
-	mux := http.NewServeMux()
-	mux.HandleFunc("/envelope/ping", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-		fmt.Fprintln(w, "pong")
-	})
-	return mux
 }
 
 // Start is the post-node-start hook. It boots the envelope's HTTP API in a
@@ -61,8 +55,13 @@ func start(ctx context.Context, b *node.Bee, cfg *viper.Viper) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("envelope api listen on %q: %w", addr, err)
 	}
-
-	srv := &http.Server{Handler: newRouter(b)}
+	beeURL, err := beeAPIURL(cfg)
+	if err != nil {
+		_ = ln.Close()
+		return "", err
+	}
+	api := &Api{bee: b, beeURL: beeURL}
+	srv := &http.Server{Handler: api.newRouter()}
 
 	// Bind the server lifecycle to ctx: shut down when the node shuts down.
 	go func() {

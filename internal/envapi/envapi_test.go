@@ -65,7 +65,7 @@ func TestStartServesPingAndShutsDown(t *testing.T) {
 func TestPingRouteHandler(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/envelope/ping", nil)
 	rec := httptest.NewRecorder()
-	newRouter(nil).ServeHTTP(rec, req)
+	(&Api{}).newRouter().ServeHTTP(rec, req)
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want %d", rec.Code, http.StatusOK)

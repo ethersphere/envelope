@@ -1,0 +1,216 @@
+// Copyright 2026 The Swarm Authors. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package envapi
+
+import (
+	"bytes"
+	"context"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"testing"
+
+	"github.com/spf13/viper"
+)
+
+// fakeBee records what it received and answers with a recognisable response.
+type fakeBee struct {
+	method, path, query, body, header string
+}
+
+func (f *fakeBee) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	b, _ := io.ReadAll(r.Body)
+	f.method, f.path, f.query, f.body = r.Method, r.URL.Path, r.URL.RawQuery, string(b)
+	f.header = r.Header.Get("Swarm-Postage-Batch-Id")
+	w.Header().Set("X-From-Bee", "yes")
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.WriteHeader(http.StatusCreated)
+	_, _ = w.Write([]byte("bee:" + r.Method + " " + r.URL.Path))
+}
+
+func startEnvelopeAgainst(t *testing.T, beeAddr string) string {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	cfg := viper.New()
+	cfg.Set(optionEnvelopeAPIAddr, "127.0.0.1:0")
+	cfg.Set(optionBeeAPIAddr, beeAddr)
+	addr, err := start(ctx, nil, cfg)
+	if err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	return "http://" + addr
+}
+
+func TestChunksForwardedToBee(t *testing.T) {
+	fb := &fakeBee{}
+	bee := httptest.NewServer(fb)
+	defer bee.Close()
+	beeURL, _ := url.Parse(bee.URL)
+	env := startEnvelopeAgainst(t, beeURL.Host)
+
+	tests := []struct {
+		method, path, query, body string
+	}{
+		{http.MethodPost, "/chunks", "", "chunk-data"},
+		{http.MethodGet, "/chunks/abcd", "foo=bar", ""},
+		{http.MethodHead, "/chunks/abcd", "", ""},
+	}
+	for _, tc := range tests {
+		t.Run(tc.method+tc.path, func(t *testing.T) {
+			*fb = fakeBee{}
+			u := env + tc.path
+			if tc.query != "" {
+				u += "?" + tc.query
+			}
+			req, _ := http.NewRequest(tc.method, u, strings.NewReader(tc.body))
+			req.Header.Set("Swarm-Postage-Batch-Id", "batch1")
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Fatalf("do: %v", err)
+			}
+			got, _ := io.ReadAll(resp.Body)
+			resp.Body.Close()
+
+			// bee received the request unchanged
+			if fb.method != tc.method || fb.path != tc.path || fb.query != tc.query || fb.body != tc.body {
+				t.Fatalf("bee got %s %s?%s body=%q, want %s %s?%s body=%q",
+					fb.method, fb.path, fb.query, fb.body, tc.method, tc.path, tc.query, tc.body)
+			}
+			if fb.header != "batch1" {
+				t.Fatalf("bee header = %q, want batch1", fb.header)
+			}
+			// caller received bee's response unchanged
+			if resp.StatusCode != http.StatusCreated {
+				t.Fatalf("status = %d, want %d", resp.StatusCode, http.StatusCreated)
+			}
+			if resp.Header.Get("X-From-Bee") != "yes" {
+				t.Fatal("bee response header not relayed")
+			}
+			want := "bee:" + tc.method + " " + tc.path
+			if tc.method == http.MethodHead {
+				want = ""
+			}
+			if string(got) != want {
+				t.Fatalf("body = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+// TestChunkWritePassthrough mimics bee's POST /chunks contract: it checks that
+// the raw chunk bytes and stamping headers reach bee untouched, and that bee's
+// 201 JSON response and Swarm-Tag headers come back to the envelope caller.
+// Bee's errors are relayed as-is too.
+func TestChunkWritePassthrough(t *testing.T) {
+	chunk := []byte{0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xde, 0xad, 0xbe}
+
+	var gotBody []byte
+	var gotBatch, gotTag, gotCT string
+	bee := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/chunks" {
+			t.Errorf("bee got %s %s, want POST /chunks", r.Method, r.URL.Path)
+		}
+		gotBody, _ = io.ReadAll(r.Body)
+		gotBatch = r.Header.Get("Swarm-Postage-Batch-Id")
+		gotTag = r.Header.Get("Swarm-Tag")
+		gotCT = r.Header.Get("Content-Type")
+		if gotBatch == "" {
+			w.Header().Set("Content-Type", "application/json; charset=utf-8")
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"code":400,"message":"batch ID or stamp signature header is required"}`))
+			return
+		}
+		w.Header().Set("Swarm-Tag", gotTag)
+		w.Header().Set("Access-Control-Expose-Headers", "Swarm-Tag")
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte(`{"reference":"aabb"}`))
+	}))
+	defer bee.Close()
+	beeURL, _ := url.Parse(bee.URL)
+	env := startEnvelopeAgainst(t, beeURL.Host)
+
+	t.Run("success", func(t *testing.T) {
+		req, _ := http.NewRequest(http.MethodPost, env+"/chunks", bytes.NewReader(chunk))
+		req.Header.Set("Content-Type", "application/octet-stream")
+		req.Header.Set("Swarm-Postage-Batch-Id", "ff00")
+		req.Header.Set("Swarm-Tag", "7")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("post: %v", err)
+		}
+		body, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+
+		if !bytes.Equal(gotBody, chunk) {
+			t.Fatalf("bee body = %x, want %x", gotBody, chunk)
+		}
+		if gotBatch != "ff00" || gotTag != "7" || gotCT != "application/octet-stream" {
+			t.Fatalf("bee headers batch=%q tag=%q ct=%q", gotBatch, gotTag, gotCT)
+		}
+		if resp.StatusCode != http.StatusCreated {
+			t.Fatalf("status = %d, want %d", resp.StatusCode, http.StatusCreated)
+		}
+		if string(body) != `{"reference":"aabb"}` {
+			t.Fatalf("body = %s", body)
+		}
+		if resp.Header.Get("Swarm-Tag") != "7" || resp.Header.Get("Access-Control-Expose-Headers") != "Swarm-Tag" {
+			t.Fatalf("tag headers not relayed: %v", resp.Header)
+		}
+	})
+
+	t.Run("bee error relayed", func(t *testing.T) {
+		resp, err := http.Post(env+"/chunks", "application/octet-stream", bytes.NewReader(chunk))
+		if err != nil {
+			t.Fatalf("post: %v", err)
+		}
+		body, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusBadRequest {
+			t.Fatalf("status = %d, want %d", resp.StatusCode, http.StatusBadRequest)
+		}
+		if !strings.Contains(string(body), "batch ID or stamp signature header is required") {
+			t.Fatalf("body = %s", body)
+		}
+	})
+}
+
+func TestChunksBeeUnavailable(t *testing.T) {
+	bee := httptest.NewServer(http.NotFoundHandler())
+	beeURL, _ := url.Parse(bee.URL)
+	bee.Close() // nothing listening any more
+	env := startEnvelopeAgainst(t, beeURL.Host)
+
+	resp, err := http.Get(env + "/chunks/abcd")
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusBadGateway {
+		t.Fatalf("status = %d, want %d", resp.StatusCode, http.StatusBadGateway)
+	}
+}
+
+func TestBeeAPIURL(t *testing.T) {
+	for addr, want := range map[string]string{
+		"":               "http://127.0.0.1:1633",
+		":1633":          "http://127.0.0.1:1633",
+		"localhost:1634": "http://localhost:1634",
+		"0.0.0.0:1700":   "http://127.0.0.1:1700",
+	} {
+		cfg := viper.New()
+		cfg.Set(optionBeeAPIAddr, addr)
+		u, err := beeAPIURL(cfg)
+		if err != nil {
+			t.Fatalf("%q: %v", addr, err)
+		}
+		if u.String() != want {
+			t.Fatalf("%q -> %s, want %s", addr, u, want)
+		}
+	}
+}

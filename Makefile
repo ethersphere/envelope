@@ -1,0 +1,81 @@
+GO ?= go
+GOBIN ?= $$($(GO) env GOPATH)/bin
+GOLANGCI_LINT ?= $(GOBIN)/golangci-lint
+GOLANGCI_LINT_VERSION ?= v2.15.0
+REACHABILITY_OVERRIDE_PUBLIC ?= false
+BATCHFACTOR_OVERRIDE_PUBLIC ?= 5
+TEST_TIMEOUT ?= 30m
+
+BINARY ?= envelope
+BEE_MODULE := github.com/ethersphere/bee/v2
+
+# Source directory of the bee module that is actually compiled in: the local
+# checkout when go.mod has a replace directive (../bee), otherwise the module
+# cache. The bee version metadata baked into the binary is read from there,
+# so the node reports the bee build it was linked against.
+BEE_DIR ?= $(shell $(GO) list -m -f '{{.Dir}}' $(BEE_MODULE))
+
+BEE_API_VERSION ?= "$(shell grep '^  version:' $(BEE_DIR)/openapi/Swarm.yaml | awk '{print $$2}')"
+
+# Bee's version: its latest git tag if BEE_DIR is a checkout, else the module
+# version from go.mod (e.g. when built from the module cache).
+VERSION ?= "$(shell git -C $(BEE_DIR) describe --tags --abbrev=0 2>/dev/null | cut -c2- || true)"
+ifeq ($(VERSION),"")
+VERSION := "$(shell $(GO) list -m -f '{{.Version}}' $(BEE_MODULE) | cut -c2-)"
+endif
+COMMIT_HASH ?= "$(shell git -C $(BEE_DIR) describe --long --dirty --always --match "" 2>/dev/null || true)"
+
+LDFLAGS ?= -s -w \
+-X $(BEE_MODULE).version="$(VERSION)" \
+-X $(BEE_MODULE).commitHash="$(COMMIT_HASH)" \
+-X $(BEE_MODULE)/pkg/api.Version="$(BEE_API_VERSION)" \
+-X $(BEE_MODULE)/pkg/p2p/libp2p.reachabilityOverridePublic="$(REACHABILITY_OVERRIDE_PUBLIC)" \
+-X $(BEE_MODULE)/pkg/postage/listener.batchFactorOverridePublic="$(BATCHFACTOR_OVERRIDE_PUBLIC)"
+
+.PHONY: all
+all: build lint test-race binary
+
+.PHONY: binary
+binary: export CGO_ENABLED=0
+binary: dist FORCE
+	$(GO) version
+	$(GO) build -trimpath -ldflags "$(LDFLAGS)" -o dist/$(BINARY) .
+
+dist:
+	mkdir $@
+
+.PHONY: build
+build: export CGO_ENABLED=0
+build:
+	$(GO) build -trimpath -ldflags "$(LDFLAGS)" ./...
+
+.PHONY: lint
+lint: linter
+	$(GOLANGCI_LINT) run ./...
+
+.PHONY: linter
+linter:
+	$(GOLANGCI_LINT) version --short 2>/dev/null | grep -qx '$(GOLANGCI_LINT_VERSION:v%=%)' || GOBIN=$(GOBIN) $(GO) install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION)
+
+.PHONY: test
+test:
+ifdef cover
+	$(GO) test -failfast -coverprofile=cover.out -v ./...
+else
+	$(GO) test -failfast -v ./...
+endif
+
+.PHONY: test-race
+test-race:
+ifdef cover
+	$(GO) test -race -failfast -timeout $(TEST_TIMEOUT) -coverprofile=cover.out -v ./...
+else
+	$(GO) test -race -failfast -timeout $(TEST_TIMEOUT) -v ./...
+endif
+
+.PHONY: clean
+clean:
+	$(GO) clean
+	rm -f dist/$(BINARY)
+
+FORCE:
