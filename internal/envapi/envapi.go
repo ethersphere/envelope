@@ -30,7 +30,8 @@ const (
 
 type Api struct {
 	bee    *node.Bee
-	beeURL *url.URL // base URL of the bee API that proxied routes forward to
+	beeURL *url.URL        // base URL of the bee API that proxied routes forward to
+	chunks node.RPCService // in-process access to the node's netstore; nil when no node
 }
 
 // Flags registers the envelope's flags onto bee's start command.
@@ -61,6 +62,9 @@ func start(ctx context.Context, b *node.Bee, cfg *viper.Viper) (string, error) {
 		return "", err
 	}
 	api := &Api{bee: b, beeURL: beeURL}
+	if b != nil {
+		api.chunks = b.RpcService
+	}
 	srv := &http.Server{Handler: api.newRouter()}
 
 	// Bind the server lifecycle to ctx: shut down when the node shuts down.

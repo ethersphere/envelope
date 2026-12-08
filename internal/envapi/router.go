@@ -1,12 +1,20 @@
 package envapi
 
 import (
+	"bytes"
+	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"strconv"
 
+	"github.com/ethersphere/bee/v2/pkg/jsonhttp"
+	"github.com/ethersphere/bee/v2/pkg/storage"
+	"github.com/ethersphere/bee/v2/pkg/swarm"
+	"github.com/ethersphere/bee/v2/pkg/topology"
 	"github.com/spf13/viper"
 )
 
@@ -69,9 +77,53 @@ func (api *Api) newRouter() http.Handler {
 	// relayed back to the caller unchanged.
 	mux.Handle("POST /chunks", proxy)
 
-	// Chunk reads (GET/HEAD /chunks/{address}) and the websocket stream
-	// (/chunks/stream) are forwarded verbatim as well.
+	// Chunk read: GET /chunks/{address} is served in-process from the node's
+	// netstore rather than proxied. The pattern also matches HEAD and the
+	// websocket stream (GET /chunks/stream); those still go to bee, so HEAD
+	// keeps bee's local-only existence check.
+	mux.Handle("GET /chunks/{address}", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodHead || r.PathValue("address") == "stream" {
+			proxy.ServeHTTP(w, r)
+			return
+		}
+		api.chunkGetHandler(w, r)
+	}))
+
+	// Anything else under /chunks/ is forwarded verbatim.
 	mux.Handle("/chunks/", proxy)
 
 	return mux
+}
+
+// chunkGetHandler mirrors bee's GET /chunks/{address}, but fetches the chunk
+// directly from the embedded node's netstore (local lookup, then network
+// retrieval) instead of going over bee's HTTP API.
+func (api *Api) chunkGetHandler(w http.ResponseWriter, r *http.Request) {
+	if api.chunks == nil {
+		jsonhttp.ServiceUnavailable(w, "node not available")
+		return
+	}
+
+	address, err := swarm.ParseHexAddress(r.PathValue("address"))
+	if err != nil || !address.IsValidNonEmpty() {
+		jsonhttp.BadRequest(w, "invalid chunk address")
+		return
+	}
+
+	chunk, err := api.chunks.GetChunk(r.Context(), address)
+	if err != nil {
+		switch {
+		case errors.Is(err, storage.ErrNotFound):
+			jsonhttp.NotFound(w, "chunk not found")
+		case errors.Is(err, topology.ErrNotFound):
+			jsonhttp.ServiceUnavailable(w, "chunk could not be retrieved because no usable peer was available")
+		default:
+			jsonhttp.InternalServerError(w, "read chunk failed")
+		}
+		return
+	}
+
+	w.Header().Set("Content-Type", "binary/octet-stream")
+	w.Header().Set("Content-Length", strconv.Itoa(len(chunk.Data())))
+	_, _ = io.Copy(w, bytes.NewReader(chunk.Data()))
 }

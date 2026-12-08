@@ -14,6 +14,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ethersphere/bee/v2/pkg/storage"
+	"github.com/ethersphere/bee/v2/pkg/swarm"
+	"github.com/ethersphere/bee/v2/pkg/topology"
 	"github.com/spf13/viper"
 )
 
@@ -57,8 +60,8 @@ func TestChunksForwardedToBee(t *testing.T) {
 		method, path, query, body string
 	}{
 		{http.MethodPost, "/chunks", "", "chunk-data"},
-		{http.MethodGet, "/chunks/abcd", "foo=bar", ""},
-		{http.MethodHead, "/chunks/abcd", "", ""},
+		{http.MethodHead, "/chunks/abcd", "foo=bar", ""},
+		{http.MethodGet, "/chunks/stream", "", ""},
 	}
 	for _, tc := range tests {
 		t.Run(tc.method+tc.path, func(t *testing.T) {
@@ -186,9 +189,9 @@ func TestChunksBeeUnavailable(t *testing.T) {
 	bee.Close() // nothing listening any more
 	env := startEnvelopeAgainst(t, beeURL.Host)
 
-	resp, err := http.Get(env + "/chunks/abcd")
+	resp, err := http.Post(env+"/chunks", "application/octet-stream", strings.NewReader("x"))
 	if err != nil {
-		t.Fatalf("get: %v", err)
+		t.Fatalf("post: %v", err)
 	}
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusBadGateway {
@@ -212,5 +215,84 @@ func TestBeeAPIURL(t *testing.T) {
 		if u.String() != want {
 			t.Fatalf("%q -> %s, want %s", addr, u, want)
 		}
+	}
+}
+
+// fakeChunks stands in for the node's RPCService.
+type fakeChunks struct {
+	chunks map[string][]byte
+	err    error
+}
+
+func (f *fakeChunks) GetChunk(_ context.Context, addr swarm.Address) (swarm.Chunk, error) {
+	if f.err != nil {
+		return nil, f.err
+	}
+	data, ok := f.chunks[addr.String()]
+	if !ok {
+		return nil, storage.ErrNotFound
+	}
+	return swarm.NewChunk(addr, data), nil
+}
+
+// TestChunkGetDirect checks that GET /chunks/{address} is served from the
+// node's netstore in-process, without touching bee's HTTP API.
+func TestChunkGetDirect(t *testing.T) {
+	const found = "aa00000000000000000000000000000000000000000000000000000000000000"
+	const missing = "bb00000000000000000000000000000000000000000000000000000000000000"
+	data := []byte{0x03, 0, 0, 0, 0, 0, 0, 0, 0xde, 0xad, 0xbe}
+
+	bee := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("bee api called: %s %s", r.Method, r.URL.Path)
+	}))
+	defer bee.Close()
+	beeURL, _ := url.Parse(bee.URL)
+
+	newEnv := func(chunks *fakeChunks) *httptest.Server {
+		api := &Api{beeURL: beeURL}
+		if chunks != nil {
+			api.chunks = chunks
+		}
+		srv := httptest.NewServer(api.newRouter())
+		t.Cleanup(srv.Close)
+		return srv
+	}
+	store := &fakeChunks{chunks: map[string][]byte{found: data}}
+
+	tests := []struct {
+		name     string
+		chunks   *fakeChunks
+		addr     string
+		status   int
+		wantBody []byte
+	}{
+		{"found", store, found, http.StatusOK, data},
+		{"not found", store, missing, http.StatusNotFound, nil},
+		{"invalid address", store, "zz", http.StatusBadRequest, nil},
+		{"no peers", &fakeChunks{err: topology.ErrNotFound}, found, http.StatusServiceUnavailable, nil},
+		{"other error", &fakeChunks{err: io.ErrUnexpectedEOF}, found, http.StatusInternalServerError, nil},
+		{"no node", nil, found, http.StatusServiceUnavailable, nil},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			env := newEnv(tc.chunks)
+			resp, err := http.Get(env.URL + "/chunks/" + tc.addr)
+			if err != nil {
+				t.Fatalf("get: %v", err)
+			}
+			body, _ := io.ReadAll(resp.Body)
+			resp.Body.Close()
+			if resp.StatusCode != tc.status {
+				t.Fatalf("status = %d, want %d (body %s)", resp.StatusCode, tc.status, body)
+			}
+			if tc.wantBody != nil {
+				if !bytes.Equal(body, tc.wantBody) {
+					t.Fatalf("body = %x, want %x", body, tc.wantBody)
+				}
+				if ct := resp.Header.Get("Content-Type"); ct != "binary/octet-stream" {
+					t.Fatalf("content-type = %q", ct)
+				}
+			}
+		})
 	}
 }
