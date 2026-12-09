@@ -1,5 +1,48 @@
+# envelope
 
-to satisfy the changes needed for this to work, checkout acud/bee , branch called `cli-embedding-poc`
+The envelope runs a Swarm bee node in-process and serves the higher-level
+HTTP API on top of it. It is part of the "Bee Diet" effort to move
+user-facing features out of bee and behind a small chunk interface.
 
+Today the envelope:
 
-https://github.com/ethersphere/bee/compare/master...acud:bee:cli-embedding-poc?expand=1
+- embeds bee through its command hooks (`bee start` plus the envelope's
+  flags, subcommands and post-start hook);
+- serves its own API on `--envelope-api-addr` (default `:1733`);
+- forwards `/chunks` requests to bee's API, except `GET /chunks/{address}`,
+  which it serves in-process through the node's RPC service.
+
+## Bee dependency
+
+`go.mod` replaces `github.com/ethersphere/bee/v2` with `../bee`, so a bee
+checkout must sit next to this repository, on the
+[`cli-embedding-poc`](https://github.com/ethersphere/bee/tree/cli-embedding-poc)
+branch of ethersphere/bee. Bee's `master` does not have the hooks yet.
+
+## Build and run
+
+```sh
+make binary            # dist/envelope
+./dist/envelope start --help
+./dist/envelope envelope-info
+```
+
+All of bee's commands and flags work as in bee; `start` also takes
+`--envelope-api-addr`.
+
+## Development
+
+```sh
+make build    # compile all packages
+make test     # unit tests (make test-race for the race detector)
+make vet
+make lint     # golangci-lint, see .golangci.yml
+make format   # gofumpt
+```
+
+## Layout
+
+| Path | What |
+|---|---|
+| `cmd/envelope` | `main` and the `cmd` package that builds the command line on top of bee's |
+| `internal/envapi` | the envelope's HTTP API: proxy to bee and in-process routes |

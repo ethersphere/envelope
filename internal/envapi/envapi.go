@@ -52,7 +52,7 @@ func Start(ctx context.Context, b *node.Bee, cfg *viper.Viper) error {
 // testable core of Start: tests drive it with a nil node and an ephemeral port.
 func start(ctx context.Context, b *node.Bee, cfg *viper.Viper) (string, error) {
 	addr := cfg.GetString(optionEnvelopeAPIAddr)
-	ln, err := net.Listen("tcp", addr)
+	ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", addr)
 	if err != nil {
 		return "", fmt.Errorf("envelope api listen on %q: %w", addr, err)
 	}

@@ -70,7 +70,7 @@ func TestChunksForwardedToBee(t *testing.T) {
 			if tc.query != "" {
 				u += "?" + tc.query
 			}
-			req, _ := http.NewRequest(tc.method, u, strings.NewReader(tc.body))
+			req, _ := http.NewRequestWithContext(t.Context(), tc.method, u, strings.NewReader(tc.body))
 			req.Header.Set("Swarm-Postage-Batch-Id", "batch1")
 			resp, err := http.DefaultClient.Do(req)
 			if err != nil {
@@ -139,7 +139,7 @@ func TestChunkWritePassthrough(t *testing.T) {
 	env := startEnvelopeAgainst(t, beeURL.Host)
 
 	t.Run("success", func(t *testing.T) {
-		req, _ := http.NewRequest(http.MethodPost, env+"/chunks", bytes.NewReader(chunk))
+		req, _ := http.NewRequestWithContext(t.Context(), http.MethodPost, env+"/chunks", bytes.NewReader(chunk))
 		req.Header.Set("Content-Type", "application/octet-stream")
 		req.Header.Set("Swarm-Postage-Batch-Id", "ff00")
 		req.Header.Set("Swarm-Tag", "7")
@@ -168,7 +168,7 @@ func TestChunkWritePassthrough(t *testing.T) {
 	})
 
 	t.Run("bee error relayed", func(t *testing.T) {
-		resp, err := http.Post(env+"/chunks", "application/octet-stream", bytes.NewReader(chunk))
+		resp, err := httpPost(t, env+"/chunks", "application/octet-stream", bytes.NewReader(chunk))
 		if err != nil {
 			t.Fatalf("post: %v", err)
 		}
@@ -189,7 +189,7 @@ func TestChunksBeeUnavailable(t *testing.T) {
 	bee.Close() // nothing listening any more
 	env := startEnvelopeAgainst(t, beeURL.Host)
 
-	resp, err := http.Post(env+"/chunks", "application/octet-stream", strings.NewReader("x"))
+	resp, err := httpPost(t, env+"/chunks", "application/octet-stream", strings.NewReader("x"))
 	if err != nil {
 		t.Fatalf("post: %v", err)
 	}
@@ -276,7 +276,7 @@ func TestChunkGetDirect(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			env := newEnv(tc.chunks)
-			resp, err := http.Get(env.URL + "/chunks/" + tc.addr)
+			resp, err := httpGet(t, env.URL+"/chunks/"+tc.addr)
 			if err != nil {
 				t.Fatalf("get: %v", err)
 			}

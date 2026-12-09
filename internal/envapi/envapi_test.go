@@ -35,7 +35,7 @@ func TestStartServesPingAndShutsDown(t *testing.T) {
 
 	url := "http://" + addr + "/envelope/ping"
 
-	resp, err := http.Get(url)
+	resp, err := httpGet(t, url)
 	if err != nil {
 		t.Fatalf("GET %s: %v", url, err)
 	}
@@ -54,16 +54,18 @@ func TestStartServesPingAndShutsDown(t *testing.T) {
 
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
-		if _, err := http.Get(url); err != nil {
+		resp, err := httpGet(t, url)
+		if err != nil {
 			return // server stopped accepting — success
 		}
+		resp.Body.Close()
 		time.Sleep(20 * time.Millisecond)
 	}
 	t.Fatal("server still serving after context cancel")
 }
 
 func TestPingRouteHandler(t *testing.T) {
-	req := httptest.NewRequest(http.MethodGet, "/envelope/ping", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/envelope/ping", nil)
 	rec := httptest.NewRecorder()
 	(&Api{}).newRouter().ServeHTTP(rec, req)
 
@@ -73,4 +75,25 @@ func TestPingRouteHandler(t *testing.T) {
 	if got := strings.TrimSpace(rec.Body.String()); got != "pong" {
 		t.Fatalf("body = %q, want %q", got, "pong")
 	}
+}
+
+// httpGet issues a GET bound to the test's context.
+func httpGet(t *testing.T, url string) (*http.Response, error) {
+	t.Helper()
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, url, nil)
+	if err != nil {
+		t.Fatalf("new request: %v", err)
+	}
+	return http.DefaultClient.Do(req)
+}
+
+// httpPost issues a POST bound to the test's context.
+func httpPost(t *testing.T, url, contentType string, body io.Reader) (*http.Response, error) {
+	t.Helper()
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, url, body)
+	if err != nil {
+		t.Fatalf("new request: %v", err)
+	}
+	req.Header.Set("Content-Type", contentType)
+	return http.DefaultClient.Do(req)
 }

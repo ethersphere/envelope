@@ -1,0 +1,58 @@
+version: "2"
+linters:
+  enable:
+    - asciicheck
+    - bidichk
+    - copyloopvar
+    - dogsled
+    - durationcheck
+    - errname
+    - errorlint
+    - forbidigo
+    - gochecknoinits
+    - goconst
+    - goheader
+    - goprintffuncname
+    - importas
+    - misspell
+    - nilerr
+    - noctx
+    - paralleltest
+    - prealloc
+    - predeclared
+    - promlinter
+    - thelper
+    - unconvert
+    - unused
+  settings:
+    goheader:
+      values:
+        regexp:
+          date: 20[2-9][0-9]
+      template: |-
+        Copyright {{date}} The Swarm Authors. All rights reserved.
+        Use of this source code is governed by a BSD-style
+        license that can be found in the LICENSE file.
+    govet:
+      disable:
+        - fieldalignment
+        - shadow
+      enable-all: true
+    paralleltest:
+      ignore-missing: true
+  exclusions:
+    generated: lax
+    presets:
+      - comments
+      - common-false-positives
+      - legacy
+      - std-error-handling
+    rules:
+      - linters:
+          - goconst
+        path: _test\.go
+formatters:
+  enable:
+    - gofumpt
+  exclusions:
+    generated: lax

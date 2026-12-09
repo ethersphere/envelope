@@ -2,6 +2,7 @@ GO ?= go
 GOBIN ?= $$($(GO) env GOPATH)/bin
 GOLANGCI_LINT ?= $(GOBIN)/golangci-lint
 GOLANGCI_LINT_VERSION ?= v2.15.0
+GOFUMPT_VERSION ?= v0.11.0
 REACHABILITY_OVERRIDE_PUBLIC ?= false
 BATCHFACTOR_OVERRIDE_PUBLIC ?= 5
 TEST_TIMEOUT ?= 30m
@@ -33,7 +34,7 @@ LDFLAGS ?= -s -w \
 -X $(BEE_MODULE)/pkg/postage/listener.batchFactorOverridePublic="$(BATCHFACTOR_OVERRIDE_PUBLIC)"
 
 .PHONY: all
-all: build lint test-race binary
+all: build vet lint test-race binary
 
 .PHONY: binary
 binary: export CGO_ENABLED=0
@@ -48,6 +49,18 @@ dist:
 build: export CGO_ENABLED=0
 build:
 	$(GO) build -trimpath -ldflags "$(LDFLAGS)" ./...
+
+.PHONY: vet
+vet:
+	$(GO) vet ./...
+
+.PHONY: format
+format: formatter
+	$(GOBIN)/gofumpt -l -w .
+
+.PHONY: formatter
+formatter:
+	$(GOBIN)/gofumpt --version 2>/dev/null | grep -q '^$(GOFUMPT_VERSION) ' || GOBIN=$(GOBIN) $(GO) install mvdan.cc/gofumpt@$(GOFUMPT_VERSION)
 
 .PHONY: lint
 lint: linter
