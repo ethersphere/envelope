@@ -16,6 +16,7 @@ import (
 	"net/url"
 	"time"
 
+	"github.com/ethersphere/bee/v2/pkg/log"
 	"github.com/ethersphere/bee/v2/pkg/node"
 	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
@@ -29,6 +30,7 @@ const (
 )
 
 type Api struct {
+	logger log.Logger
 	bee    *node.Bee
 	beeURL *url.URL        // base URL of the bee API that proxied routes forward to
 	chunks node.RPCService // in-process access to the node's netstore; nil when no node
@@ -51,6 +53,10 @@ func Start(ctx context.Context, b *node.Bee, cfg *viper.Viper) error {
 // start performs the listen+serve and returns the bound address. It is the
 // testable core of Start: tests drive it with a nil node and an ephemeral port.
 func start(ctx context.Context, b *node.Bee, cfg *viper.Viper) (string, error) {
+	logger, err := newLogger(cfg)
+	if err != nil {
+		return "", err
+	}
 	addr := cfg.GetString(optionEnvelopeAPIAddr)
 	ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", addr)
 	if err != nil {
@@ -61,7 +67,7 @@ func start(ctx context.Context, b *node.Bee, cfg *viper.Viper) (string, error) {
 		_ = ln.Close()
 		return "", err
 	}
-	api := &Api{bee: b, beeURL: beeURL}
+	api := &Api{logger: logger, bee: b, beeURL: beeURL}
 	if b != nil {
 		api.chunks = b.RpcService
 	}
@@ -77,10 +83,10 @@ func start(ctx context.Context, b *node.Bee, cfg *viper.Viper) (string, error) {
 
 	go func() {
 		if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			fmt.Printf("envelope api server error: %v\n", err)
+			logger.Error(err, "envelope api server failed")
 		}
 	}()
 
-	fmt.Printf("envelope API listening on %s\n", ln.Addr())
+	logger.Info("envelope api listening", "address", ln.Addr().String())
 	return ln.Addr().String(), nil
 }
