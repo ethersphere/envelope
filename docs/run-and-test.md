@@ -2,11 +2,18 @@
 
 Checked against envelope `24ebc83` and bee `cli-embedding-poc` @ `7042c54e1`.
 
-What you get: one binary, `envelope`, that runs a bee node in-process and opens a second HTTP port (the envelope API, default `:1733`) next to bee's own API (`:1633`):
+## What the envelope is
 
-- **The whole bee API** is reachable on the envelope port: requests are forwarded to bee's API unchanged, WebSockets included.
-- **`GET /chunks/{address}`** is served in-process through bee's `node.RPCService`, not over bee's HTTP API.
-- **`/envelope/ping`** is the envelope's own route.
+`envelope` is a single program that **is bee plus extras**. It contains the whole bee node, compiled in, with the same commands and flags as the `bee` binary (`start`, `init`, `version`, …). On top of that it adds:
+
+- **A second HTTP port**, the envelope API (`--envelope-api-addr`, default `:1733`), next to bee's own API (`--api-addr`, default `:1633`). Both run in the same process.
+- **The whole bee API on that second port.** Every request is forwarded to bee's API unchanged, WebSockets included. A client such as bee-js can point at the envelope port instead of bee's and see no difference.
+- **Endpoints served by the envelope itself** instead of bee's HTTP API. Today:
+  - `GET /chunks/{address}`, which goes straight into the node through bee's `node.RPCService`;
+  - `/envelope/ping`.
+- **One extra command,** `envelope-info`.
+
+The idea: clients move to the envelope port now, and endpoints then move from "forwarded to bee" to "served by the envelope" one at a time, without clients noticing.
 
 ## 1. Get the code
 
@@ -24,13 +31,22 @@ Bee's `master` doesn't have the hooks or `RPCService`, so the envelope doesn't b
 
 ```sh
 cd envelope
-GOWORK=off make binary                     # → dist/envelope
-./dist/envelope version                    # e.g. 2.8.4-rc2-7042c54e1
-./dist/envelope envelope-info              # envelope: bee is embedded in-process as a Go module
+GOWORK=off make binary
+```
+
+This compiles the envelope together with bee (from `../bee`) into one executable, `dist/envelope`. `GOWORK=off` tells Go to ignore any `go.work` file in a parent folder, which would otherwise break the build.
+
+Check the result:
+
+```sh
+./dist/envelope version         # bee's version + the bee commit inside, e.g. 2.8.4-rc2-7042c54e1
+./dist/envelope envelope-info   # "envelope: bee is embedded in-process as a Go module"
+./dist/envelope --help          # bee's commands, plus envelope-info
+./dist/envelope start --help    # bee's start flags, plus --envelope-api-addr
 cd ..
 ```
 
-`GOWORK=off` keeps a `go.work` higher up the tree from interfering.
+If `envelope-info` prints that line, you're running the envelope, not plain bee.
 
 ## 3. Unit tests and checks
 
@@ -60,26 +76,31 @@ What the envelope tests cover:
 
 ## 4. Run one isolated node
 
-Ultra-light mode with no bootnodes: no blockchain, no connections out, nothing to fund. Run only one node at a time.
+You start the envelope exactly as you would start bee, with the same flags, plus `--envelope-api-addr`. For testing, use ultra-light mode with no bootnodes: no blockchain, no outgoing connections, nothing to fund. Run only one node at a time.
 
 ```sh
-export S=/tmp/envelope-test            # throwaway data dir
+mkdir -p /tmp/envelope-test
 cd envelope
 ./dist/envelope start \
-  --data-dir $S/data --password testpass \
+  --data-dir /tmp/envelope-test/data --password testpass \
   --node-mode ultra-light --bootnode "" \
   --api-addr 127.0.0.1:1633 --p2p-addr 127.0.0.1:1634 \
   --envelope-api-addr 127.0.0.1:1733 \
-  --verbosity info
+  --verbosity debug 2>&1 | tee /tmp/envelope-test/out.log
 ```
 
-In the log you should see bee's lines, then this one:
+- `--data-dir` and `--password`: a throwaway node identity. The first start creates it.
+- `--api-addr 127.0.0.1:1633`: bee's own API.
+- `--envelope-api-addr 127.0.0.1:1733`: the envelope API.
+- `--verbosity debug … | tee`: shows the log and saves it, which T4 needs. For normal use, `--verbosity info` is quieter.
+
+Among bee's log lines you should see:
 
 ```
 "level"="info" "logger"="envelope" "msg"="envelope api listening" "address"="127.0.0.1:1733"
 ```
 
-Run the tests below from a second terminal.
+The node keeps running in this terminal. Run the tests below from a second terminal.
 
 ## 5. Manual tests
 
@@ -118,13 +139,13 @@ EOF
 ```
 Expected: `101 Switching Protocols` on both ports. (`curl` prints nothing for this; use the script.)
 
-**T4: `GET /chunks` goes in-process, not over bee's HTTP API.** Start the node with `--verbosity debug` instead of `info` and save the log (`… 2>&1 | tee $S/out.log`). Then:
+**T4: `GET /chunks` goes in-process, not over bee's HTTP API.** Bee logs every request its HTTP API receives (at debug level, saved by `tee` above):
 ```sh
 A=1111111111111111111111111111111111111111111111111111111111111111
 B=2222222222222222222222222222222222222222222222222222222222222222
 curl -s http://127.0.0.1:1733/chunks/$A            # through the envelope
 curl -s http://127.0.0.1:1633/chunks/$B            # straight to bee
-grep -o '"uri"="/chunks/[0-9a-f]*"' $S/out.log
+grep -o '"uri"="/chunks/[0-9a-f]*"' /tmp/envelope-test/out.log
 ```
 
 Expected:
