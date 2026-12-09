@@ -6,6 +6,7 @@ package envapi
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -16,6 +17,7 @@ import (
 	"strconv"
 
 	"github.com/ethersphere/bee/v2/pkg/jsonhttp"
+	"github.com/ethersphere/bee/v2/pkg/log"
 	"github.com/ethersphere/bee/v2/pkg/storage"
 	"github.com/ethersphere/bee/v2/pkg/swarm"
 	"github.com/ethersphere/bee/v2/pkg/topology"
@@ -51,14 +53,21 @@ func beeAPIURL(cfg *viper.Viper) (*url.URL, error) {
 // newBeeProxy returns a reverse proxy that forwards requests unchanged (method,
 // path, query, headers, body) to the bee API and relays bee's response —
 // status, headers and body — back to the caller. Websocket upgrades (e.g.
-// /chunks/stream) are proxied as well.
-func newBeeProxy(target *url.URL) *httputil.ReverseProxy {
+// /chunks/stream) are proxied as well. A failure to reach bee is logged and
+// answered with 502 Bad Gateway.
+func newBeeProxy(target *url.URL, logger log.Logger) *httputil.ReverseProxy {
 	return &httputil.ReverseProxy{
 		Rewrite: func(r *httputil.ProxyRequest) {
 			r.SetURL(target)
 			r.Out.Host = target.Host
 		},
-		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, err error) {
+		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
+			if errors.Is(err, context.Canceled) {
+				// The client went away; bee is fine.
+				logger.Debug("proxy request canceled by client", "method", r.Method, "path", r.URL.Path)
+			} else {
+				logger.Error(err, "bee api unavailable", "method", r.Method, "path", r.URL.Path, "bee", target.String())
+			}
 			http.Error(w, fmt.Sprintf("bee api unavailable: %v", err), http.StatusBadGateway)
 		},
 	}
@@ -72,7 +81,11 @@ func (api *Api) newRouter() http.Handler {
 		fmt.Fprintln(w, "pong")
 	})
 
-	proxy := newBeeProxy(api.beeURL)
+	logger := api.logger
+	if logger == nil {
+		logger = log.Noop
+	}
+	proxy := newBeeProxy(api.beeURL, logger)
 
 	// Chunk read: GET /chunks/{address} is served in-process from the node's
 	// netstore rather than proxied. The pattern also matches HEAD and the

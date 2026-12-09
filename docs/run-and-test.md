@@ -178,4 +178,4 @@ rm -rf /tmp/envelope-test
 
 - **Uploads and stamps:** these need a light or full node with a blockchain RPC endpoint and a postage batch.
 - **Retrieving a real chunk in-process:** this needs peers. The isolated node has none, so T4 shows the path, not a successful fetch.
-- **CI:** none yet. `go.mod` uses `replace => ../bee`.
+- **CI:** GitHub Actions (`.github/workflows/ci.yml`) runs `make build vet lint test test-race` on every pull request and on pushes to `main`. Because `go.mod` uses `replace => ../bee`, the workflow checks out ethersphere/bee `cli-embedding-poc` next to the envelope. CI doesn't start a node, so the manual tests above are still manual.
