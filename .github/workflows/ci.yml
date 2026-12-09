@@ -1,0 +1,46 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GOWORK: "off"
+
+jobs:
+  check:
+    name: Check
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: envelope
+    steps:
+      - name: Checkout envelope
+        uses: actions/checkout@v7
+        with:
+          path: envelope
+      # go.mod replaces bee with ../bee.
+      - name: Checkout bee
+        uses: actions/checkout@v7
+        with:
+          repository: ethersphere/bee
+          ref: cli-embedding-poc
+          path: bee
+      - name: Setup Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: envelope/go.mod
+          cache-dependency-path: envelope/go.sum
+      - name: Build and vet
+        run: make build vet
+      - name: Lint
+        run: make lint
+      - name: Test
+        run: make test
+      - name: Test with race detector
+        run: make test-race
