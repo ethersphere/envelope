@@ -5,14 +5,17 @@
 package envapi
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ethersphere/bee/v2/pkg/storage"
 	"github.com/ethersphere/bee/v2/pkg/swarm"
@@ -49,7 +52,9 @@ func startEnvelopeAgainst(t *testing.T, beeAddr string) string {
 	return "http://" + addr
 }
 
-func TestChunksForwardedToBee(t *testing.T) {
+// TestRequestsForwardedToBee checks that any route the envelope doesn't serve
+// itself reaches bee unchanged and bee's response comes back unchanged.
+func TestRequestsForwardedToBee(t *testing.T) {
 	fb := &fakeBee{}
 	bee := httptest.NewServer(fb)
 	defer bee.Close()
@@ -62,6 +67,15 @@ func TestChunksForwardedToBee(t *testing.T) {
 		{http.MethodPost, "/chunks", "", "chunk-data"},
 		{http.MethodHead, "/chunks/abcd", "foo=bar", ""},
 		{http.MethodGet, "/chunks/stream", "", ""},
+		{http.MethodGet, "/health", "", ""},
+		{http.MethodPost, "/bytes", "", "some bytes"},
+		{http.MethodGet, "/bzz/aabb/dir/index.html", "", ""},
+		{http.MethodGet, "/v1/bytes/aabb", "", ""},
+		{http.MethodPut, "/pins/aabb", "", ""},
+		{http.MethodDelete, "/pins/aabb", "", ""},
+		{http.MethodGet, "/stamps", "", ""},
+		{http.MethodPost, "/feeds/owner/topic", "type=sequence", ""},
+		{http.MethodGet, "/metrics", "", ""},
 	}
 	for _, tc := range tests {
 		t.Run(tc.method+tc.path, func(t *testing.T) {
@@ -294,5 +308,73 @@ func TestChunkGetDirect(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestUpgradeForwardedToBee checks that a connection upgrade (as used by bee's
+// websocket routes, e.g. /pss/subscribe/{topic}) is forwarded to bee and the
+// upgraded connection carries data both ways.
+func TestUpgradeForwardedToBee(t *testing.T) {
+	var gotPath string
+	bee := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.URL.Path
+		if !strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
+			http.Error(w, "upgrade required", http.StatusUpgradeRequired)
+			return
+		}
+		conn, rw, err := http.NewResponseController(w).Hijack()
+		if err != nil {
+			t.Errorf("hijack: %v", err)
+			return
+		}
+		defer conn.Close()
+		_, _ = rw.WriteString("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n")
+		_ = rw.Flush()
+		// echo one line back
+		line, err := rw.ReadString('\n')
+		if err != nil {
+			return
+		}
+		_, _ = rw.WriteString("echo:" + line)
+		_ = rw.Flush()
+	}))
+	defer bee.Close()
+	beeURL, _ := url.Parse(bee.URL)
+	env := startEnvelopeAgainst(t, beeURL.Host)
+	envURL, _ := url.Parse(env)
+
+	conn, err := (&net.Dialer{}).DialContext(t.Context(), "tcp", envURL.Host)
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+
+	_, err = io.WriteString(conn, "GET /pss/subscribe/topic HTTP/1.1\r\nHost: "+envURL.Host+
+		"\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n")
+	if err != nil {
+		t.Fatalf("write request: %v", err)
+	}
+	br := bufio.NewReader(conn)
+	resp, err := http.ReadResponse(br, nil)
+	if err != nil {
+		t.Fatalf("read response: %v", err)
+	}
+	if resp.StatusCode != http.StatusSwitchingProtocols {
+		t.Fatalf("status = %d, want %d", resp.StatusCode, http.StatusSwitchingProtocols)
+	}
+	if gotPath != "/pss/subscribe/topic" {
+		t.Fatalf("bee got path %q", gotPath)
+	}
+
+	if _, err := io.WriteString(conn, "hello\n"); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	line, err := br.ReadString('\n')
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	if line != "echo:hello\n" {
+		t.Fatalf("got %q, want %q", line, "echo:hello\n")
 	}
 }

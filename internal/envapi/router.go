@@ -74,13 +74,6 @@ func (api *Api) newRouter() http.Handler {
 
 	proxy := newBeeProxy(api.beeURL)
 
-	// Chunk write: passthrough to bee's POST /chunks. The raw chunk body and the
-	// stamping headers (Swarm-Postage-Batch-Id or Swarm-Postage-Stamp, plus the
-	// optional Swarm-Tag) are forwarded as-is; bee validates the chunk size and
-	// stamp, and its 201 {"reference": ...} response (with Swarm-Tag) or error is
-	// relayed back to the caller unchanged.
-	mux.Handle("POST /chunks", proxy)
-
 	// Chunk read: GET /chunks/{address} is served in-process from the node's
 	// netstore rather than proxied. The pattern also matches HEAD and the
 	// websocket stream (GET /chunks/stream); those still go to bee, so HEAD
@@ -93,8 +86,11 @@ func (api *Api) newRouter() http.Handler {
 		api.chunkGetHandler(w, r)
 	}))
 
-	// Anything else under /chunks/ is forwarded verbatim.
-	mux.Handle("/chunks/", proxy)
+	// Everything the envelope doesn't serve itself goes to bee's API
+	// unchanged, so the envelope port exposes bee's whole API: method, path,
+	// query, headers and body are forwarded, and bee's status, headers and
+	// body come back as they are. Websocket upgrades are forwarded too.
+	mux.Handle("/", proxy)
 
 	return mux
 }
