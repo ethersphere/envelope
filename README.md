@@ -31,6 +31,10 @@ make binary            # dist/envelope
 All of bee's commands and flags work as in bee; `start` also takes
 `--envelope-api-addr`.
 
+## Run and test
+
+How to run one isolated node and check the envelope by hand: [docs/run-and-test.md](docs/run-and-test.md).
+
 ## Development
 
 ```sh
@@ -47,3 +51,4 @@ make format   # gofumpt
 |---|---|
 | `cmd/envelope` | `main` and the `cmd` package that builds the command line on top of bee's |
 | `internal/envapi` | the envelope's HTTP API: proxy to bee and in-process routes |
+| `docs` | how to run and test |
