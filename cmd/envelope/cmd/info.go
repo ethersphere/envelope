@@ -2,8 +2,7 @@
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
-// Package envcmd holds the envelope's own CLI subcommands.
-package envcmd
+package cmd
 
 import (
 	"fmt"
@@ -11,8 +10,9 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// All returns the envelope-specific top-level commands to mount onto bee.
-func All() []*cobra.Command {
+// extraCommands returns the envelope's own top-level commands, mounted onto
+// bee's root command.
+func extraCommands() []*cobra.Command {
 	return []*cobra.Command{
 		{
 			Use:   "envelope-info",

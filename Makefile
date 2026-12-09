@@ -39,7 +39,7 @@ all: build lint test-race binary
 binary: export CGO_ENABLED=0
 binary: dist FORCE
 	$(GO) version
-	$(GO) build -trimpath -ldflags "$(LDFLAGS)" -o dist/$(BINARY) .
+	$(GO) build -trimpath -ldflags "$(LDFLAGS)" -o dist/$(BINARY) ./cmd/envelope
 
 dist:
 	mkdir $@
