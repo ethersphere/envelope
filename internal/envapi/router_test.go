@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ethersphere/bee/v2/pkg/log"
 	"github.com/ethersphere/bee/v2/pkg/storage"
 	"github.com/ethersphere/bee/v2/pkg/swarm"
 	"github.com/ethersphere/bee/v2/pkg/topology"
@@ -210,6 +211,34 @@ func TestChunksBeeUnavailable(t *testing.T) {
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusBadGateway {
 		t.Fatalf("status = %d, want %d", resp.StatusCode, http.StatusBadGateway)
+	}
+}
+
+// TestBeeUnavailableLogged checks that a failure to reach bee is logged, not
+// only answered with 502.
+func TestBeeUnavailableLogged(t *testing.T) {
+	bee := httptest.NewServer(http.NotFoundHandler())
+	beeURL, _ := url.Parse(bee.URL)
+	bee.Close() // nothing listening any more
+
+	var buf bytes.Buffer
+	logger := log.NewLogger("envelope-test", log.WithSink(&buf), log.WithVerbosity(log.VerbosityInfo))
+	env := httptest.NewServer((&Api{logger: logger, beeURL: beeURL}).newRouter())
+	defer env.Close()
+
+	resp, err := httpGet(t, env.URL+"/health")
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusBadGateway {
+		t.Fatalf("status = %d, want %d", resp.StatusCode, http.StatusBadGateway)
+	}
+	got := buf.String()
+	for _, want := range []string{`"level"="error"`, "bee api unavailable", `"path"="/health"`} {
+		if !strings.Contains(got, want) {
+			t.Errorf("log %q does not contain %q", got, want)
+		}
 	}
 }
 
