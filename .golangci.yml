@@ -1,4 +1,8 @@
 version: "2"
+run:
+  # Lint the conformance suite too; it is behind a build tag.
+  build-tags:
+    - conformance
 linters:
   enable:
     - asciicheck

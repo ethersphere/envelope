@@ -53,6 +53,7 @@ build:
 .PHONY: vet
 vet:
 	$(GO) vet ./...
+	$(GO) vet -tags conformance ./test/conformance/...
 
 .PHONY: format
 format: formatter
@@ -85,6 +86,11 @@ ifdef cover
 else
 	$(GO) test -race -failfast -timeout $(TEST_TIMEOUT) -v ./...
 endif
+
+.PHONY: test-conformance
+test-conformance: ## Run the conformance suite against BEE_API_URL (bee or the envelope).
+	@test -n "$(BEE_API_URL)" || { echo "set BEE_API_URL, e.g. BEE_API_URL=http://127.0.0.1:1733 make test-conformance"; exit 1; }
+	BEE_API_URL=$(BEE_API_URL) $(GO) test -tags conformance -count=1 -timeout $(TEST_TIMEOUT) -v ./test/conformance/...
 
 .PHONY: clean
 clean:
