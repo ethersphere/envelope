@@ -22,6 +22,11 @@ CI runs both, and both must pass. Node logs are uploaded as an artifact when a r
 
 The CORS tests expect a node started without `--cors-allowed-origins`, as `make test-conformance-node` does.
 
+- **Data tests:** set `BEE_BATCH_ID` to a usable postage batch of the node to also run the tests that upload (`data_test.go`). Uploads are deferred, so a node without peers works. Without it they skip; CI doesn't set it.
+
+  ```sh
+  BEE_API_URL=http://127.0.0.1:1733 BEE_BATCH_ID=<batch id> make test-conformance
+  ```
 - **Without `BEE_API_URL`:** every test skips. `make test` doesn't run the suite at all, because it's behind the `conformance` build tag.
 - **Vet and lint:** `make vet` and `make lint` include the suite, so CI catches compile errors in it.
 
@@ -34,7 +39,7 @@ The CORS tests expect a node started without `--cors-allowed-origins`, as `make 
   - `do(t, base, request{...})` sends a request;
   - `wantHeader` checks a header.
 - **Write expectations from what bee does,** not from what the envelope does today. Run the test against bee first: it must pass there.
-- **Keep tests independent of node state.** Use addresses nobody stores, error paths, or data the test uploads itself.
+- **Keep tests independent of node state.** Use addresses nobody stores, error paths, or data the test uploads itself (with `upload`, only in tests that call `batch(t)`).
 
 ## Current tests
 
@@ -45,4 +50,5 @@ The CORS tests expect a node started without `--cors-allowed-origins`, as `make 
 | `gzip_test.go` | gzip on API routes when accepted; no gzip on GET for download routes |
 | `errors_test.go` | status, content type and JSON body for invalid addresses, unknown routes and wrong methods; `GET /chunks` accepts a CID like a hex address |
 | `cors_test.go` | CORS headers for the server's own origin and none for another origin, on `GET /chunks` and proxied routes |
+| `data_test.go` | needs `BEE_BATCH_ID`: `/bytes` references equal bee's splitter (default redundancy) and downloads match; `GET /chunks` of an upload, with `Swarm-Cache: false` too; `/bzz` file reference, 308 trailing-slash redirects (relative `Location`, query kept, any `Host`), website index/error documents; Range (206, `Content-Range`, 416, multipart); ACT on `GET /chunks` and `/bytes` |
 | `server_test.go` | `Content-Length` kept when the client doesn't accept gzip; a client that never finishes its headers is disconnected after about 3 s |

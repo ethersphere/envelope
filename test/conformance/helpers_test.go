@@ -29,12 +29,15 @@ const missingAddr = "00000000000000000000000000000000000000000000000000000000000
 // zeroAddr is the all-zero address, which bee rejects as a chunk address.
 const zeroAddr = "0000000000000000000000000000000000000000000000000000000000000000"
 
-// client sends only the headers a test sets: with compression left on, Go
-// would add Accept-Encoding: gzip by itself and decompress the reply, hiding
-// what the server sent.
+// client shows what the server sent. It sends only the headers a test sets
+// (with compression on, Go would add Accept-Encoding: gzip and decompress the
+// reply) and does not follow redirects.
 var client = &http.Client{
 	Timeout:   requestTimeout,
 	Transport: &http.Transport{DisableCompression: true},
+	CheckRedirect: func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	},
 }
 
 // target returns the base URL of the server under test, or skips the test
@@ -104,4 +107,14 @@ func wantHeader(t *testing.T, resp response, name, want string) {
 	if got := resp.header.Get(name); got != want {
 		t.Errorf("%s = %q, want %q (status %d)", name, got, want, resp.status)
 	}
+}
+
+// mustURL parses a base URL.
+func mustURL(t *testing.T, raw string) *url.URL {
+	t.Helper()
+	u, err := url.Parse(raw)
+	if err != nil {
+		t.Fatalf("parse %q: %v", raw, err)
+	}
+	return u
 }
