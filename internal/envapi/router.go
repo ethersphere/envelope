@@ -51,15 +51,17 @@ func beeAPIURL(cfg *viper.Viper) (*url.URL, error) {
 }
 
 // newBeeProxy returns a reverse proxy that forwards requests unchanged (method,
-// path, query, headers, body) to the bee API and relays bee's response —
-// status, headers and body — back to the caller. Websocket upgrades (e.g.
-// /chunks/stream) are proxied as well. A failure to reach bee is logged and
-// answered with 502 Bad Gateway.
+// path, query, headers including Host, body) to the bee API and relays bee's
+// response — status, headers and body — back to the caller. Websocket upgrades
+// (e.g. /chunks/stream) are proxied as well. A failure to reach bee is logged
+// and answered with 502 Bad Gateway.
 func newBeeProxy(target *url.URL, logger log.Logger) *httputil.ReverseProxy {
 	return &httputil.ReverseProxy{
 		Rewrite: func(r *httputil.ProxyRequest) {
 			r.SetURL(target)
-			r.Out.Host = target.Host
+			// Keep the caller's Host: bee routes <cid>.swarm.localhost sites by
+			// Host and compares Origin with Host for its same-origin checks.
+			r.Out.Host = r.In.Host
 		},
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
 			if errors.Is(err, context.Canceled) {

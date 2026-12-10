@@ -340,13 +340,51 @@ func TestChunkGetDirect(t *testing.T) {
 	}
 }
 
-// TestUpgradeForwardedToBee checks that a connection upgrade (as used by bee's
-// websocket routes, e.g. /pss/subscribe/{topic}) is forwarded to bee and the
-// upgraded connection carries data both ways.
-func TestUpgradeForwardedToBee(t *testing.T) {
-	var gotPath string
+// TestHostForwardedToBee checks that bee sees the Host the caller used, not its
+// own address: bee routes <cid>.swarm.localhost sites by Host and compares
+// Origin with Host for its same-origin checks.
+func TestHostForwardedToBee(t *testing.T) {
+	var gotHost string
 	bee := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		gotPath = r.URL.Path
+		gotHost = r.Host
+	}))
+	defer bee.Close()
+	beeURL, _ := url.Parse(bee.URL)
+	env := startEnvelopeAgainst(t, beeURL.Host)
+	envURL, _ := url.Parse(env)
+
+	tests := []struct {
+		name, method, path, host string
+	}{
+		{"envelope address", http.MethodGet, "/health", envURL.Host},
+		{"subdomain site", http.MethodGet, "/", "bah5acgza.swarm.localhost:1733"},
+		{"custom domain", http.MethodPost, "/bytes", "swarm.test:8443"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			gotHost = ""
+			req, _ := http.NewRequestWithContext(t.Context(), tc.method, env+tc.path, nil)
+			req.Host = tc.host
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Fatalf("do: %v", err)
+			}
+			resp.Body.Close()
+			if gotHost != tc.host {
+				t.Fatalf("bee got Host %q, want %q", gotHost, tc.host)
+			}
+		})
+	}
+}
+
+// TestUpgradeForwardedToBee checks that a connection upgrade (as used by bee's
+// websocket routes, e.g. /pss/subscribe/{topic}) is forwarded to bee with the
+// caller's Host, which bee's websocket origin check compares with Origin, and
+// that the upgraded connection carries data both ways.
+func TestUpgradeForwardedToBee(t *testing.T) {
+	var gotPath, gotHost string
+	bee := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath, gotHost = r.URL.Path, r.Host
 		if !strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
 			http.Error(w, "upgrade required", http.StatusUpgradeRequired)
 			return
@@ -394,6 +432,9 @@ func TestUpgradeForwardedToBee(t *testing.T) {
 	}
 	if gotPath != "/pss/subscribe/topic" {
 		t.Fatalf("bee got path %q", gotPath)
+	}
+	if gotHost != envURL.Host {
+		t.Fatalf("bee got Host %q, want %q", gotHost, envURL.Host)
 	}
 
 	if _, err := io.WriteString(conn, "hello\n"); err != nil {
