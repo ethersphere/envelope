@@ -44,3 +44,51 @@ jobs:
         run: make test
       - name: Test with race detector
         run: make test-race
+
+  # Start an isolated node (no peers, no chain, no stamps) and run the
+  # conformance suite against bee's API and against the envelope API.
+  conformance:
+    name: Conformance
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: envelope
+    steps:
+      - name: Checkout envelope
+        uses: actions/checkout@v7
+        with:
+          path: envelope
+      # go.mod replaces bee with ../bee.
+      - name: Checkout bee
+        uses: actions/checkout@v7
+        with:
+          repository: ethersphere/bee
+          ref: cli-embedding-poc
+          path: bee
+      - name: Setup Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: envelope/go.mod
+          cache-dependency-path: envelope/go.sum
+      - name: Build
+        run: make binary
+      # The suite's expectations come from bee, so it must pass there.
+      - name: Suite against bee
+        run: make test-conformance-node TARGET=bee
+        env:
+          NODE_LOG: ${{ runner.temp }}/node-bee.log
+      # Known gaps on the envelope (in-process GET /chunks) still fail;
+      # make this step blocking once they are fixed.
+      - name: Suite against the envelope
+        id: envelope
+        continue-on-error: true
+        run: make test-conformance-node TARGET=envelope
+        env:
+          NODE_LOG: ${{ runner.temp }}/node-envelope.log
+      - name: Upload node logs
+        if: failure() || steps.envelope.outcome == 'failure'
+        uses: actions/upload-artifact@v7
+        with:
+          name: conformance-node-logs
+          path: ${{ runner.temp }}/node-*.log
+          if-no-files-found: ignore
