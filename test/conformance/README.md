@@ -11,6 +11,15 @@ BEE_API_URL=http://127.0.0.1:1633 make test-conformance   # bee: must pass
 BEE_API_URL=http://127.0.0.1:1733 make test-conformance   # envelope: should pass
 ```
 
+Or let it start an isolated node for you (its own ports, so a node you already run is not disturbed):
+
+```sh
+make test-conformance-node TARGET=bee        # builds, starts a node, runs the suite against bee, stops it
+make test-conformance-node TARGET=envelope   # the same against the envelope
+```
+
+CI runs both: the run against bee must pass; the run against the envelope is non-blocking until the known gaps on the in-process `GET /chunks` are fixed. Node logs are uploaded as an artifact when a run fails.
+
 - **Without `BEE_API_URL`:** every test skips. `make test` doesn't run the suite at all, because it's behind the `conformance` build tag.
 - **Vet and lint:** `make vet` and `make lint` include the suite, so CI catches compile errors in it.
 

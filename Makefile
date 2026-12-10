@@ -92,6 +92,10 @@ test-conformance: ## Run the conformance suite against BEE_API_URL (bee or the e
 	@test -n "$(BEE_API_URL)" || { echo "set BEE_API_URL, e.g. BEE_API_URL=http://127.0.0.1:1733 make test-conformance"; exit 1; }
 	BEE_API_URL=$(BEE_API_URL) $(GO) test -tags conformance -count=1 -timeout $(TEST_TIMEOUT) -v ./test/conformance/...
 
+.PHONY: test-conformance-node
+test-conformance-node: binary ## Start an isolated node and run the suite against TARGET (bee or envelope).
+	test/conformance/run.sh $(or $(TARGET),envelope)
+
 .PHONY: clean
 clean:
 	$(GO) clean
