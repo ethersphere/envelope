@@ -8,7 +8,7 @@ Start a node with the envelope (see [docs/run-and-test.md](../../docs/run-and-te
 
 ```sh
 BEE_API_URL=http://127.0.0.1:1633 make test-conformance   # bee: must pass
-BEE_API_URL=http://127.0.0.1:1733 make test-conformance   # envelope: should pass
+BEE_API_URL=http://127.0.0.1:1733 make test-conformance   # envelope: must pass
 ```
 
 Or let it start an isolated node for you (its own ports, so a node you already run is not disturbed):
@@ -18,7 +18,9 @@ make test-conformance-node TARGET=bee        # builds, starts a node, runs the s
 make test-conformance-node TARGET=envelope   # the same against the envelope
 ```
 
-CI runs both: the run against bee must pass; the run against the envelope is non-blocking until the known gaps on the in-process `GET /chunks` are fixed. Node logs are uploaded as an artifact when a run fails.
+CI runs both, and both must pass. Node logs are uploaded as an artifact when a run fails.
+
+The CORS tests expect a node started without `--cors-allowed-origins`, as `make test-conformance-node` does.
 
 - **Without `BEE_API_URL`:** every test skips. `make test` doesn't run the suite at all, because it's behind the `conformance` build tag.
 - **Vet and lint:** `make vet` and `make lint` include the suite, so CI catches compile errors in it.
@@ -42,3 +44,5 @@ CI runs both: the run against bee must pass; the run against the envelope is non
 | `host_test.go` | the `Host` header reaches bee: subdomain sites, and a same-origin POST without `Sec-Fetch-Site` |
 | `gzip_test.go` | gzip on API routes when accepted; no gzip on GET for download routes |
 | `errors_test.go` | status, content type and JSON body for invalid addresses, unknown routes and wrong methods; `GET /chunks` accepts a CID like a hex address |
+| `cors_test.go` | CORS headers for the server's own origin and none for another origin, on `GET /chunks` and proxied routes |
+| `server_test.go` | `Content-Length` kept when the client doesn't accept gzip; a client that never finishes its headers is disconnected after about 3 s |

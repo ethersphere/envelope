@@ -11,9 +11,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	stdlog "log"
 	"net"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 
 	"github.com/ethersphere/bee/v2/pkg/log"
@@ -29,7 +31,15 @@ const (
 	// stake and withdraw endpoints.
 	defaultEnvelopeAPIAddr = "127.0.0.1:1733"
 
+	// optionCORSAllowedOrigins is bee's CORS option; the envelope applies it
+	// to the routes it serves itself, as bee does to its own.
+	optionCORSAllowedOrigins = "cors-allowed-origins"
+
 	shutdownTimeout = 5 * time.Second
+
+	// Server timeouts match bee's API server.
+	readHeaderTimeout = 3 * time.Second
+	idleTimeout       = 30 * time.Second
 )
 
 type Api struct {
@@ -37,6 +47,8 @@ type Api struct {
 	bee    *node.Bee
 	beeURL *url.URL        // base URL of the bee API that proxied routes forward to
 	chunks node.RPCService // in-process access to the node's netstore; nil when no node
+
+	corsAllowedOrigins []string // origins allowed to read the envelope's own routes
 }
 
 // Flags registers the envelope's flags onto bee's start command.
@@ -70,11 +82,21 @@ func start(ctx context.Context, b *node.Bee, cfg *viper.Viper) (string, error) {
 		_ = ln.Close()
 		return "", err
 	}
-	api := &Api{logger: logger, bee: b, beeURL: beeURL}
+	api := &Api{
+		logger:             logger,
+		bee:                b,
+		beeURL:             beeURL,
+		corsAllowedOrigins: cfg.GetStringSlice(optionCORSAllowedOrigins),
+	}
 	if b != nil {
 		api.chunks = b.RpcService
 	}
-	srv := &http.Server{Handler: api.newRouter()}
+	srv := &http.Server{
+		Handler:           api.newRouter(),
+		ReadHeaderTimeout: readHeaderTimeout,
+		IdleTimeout:       idleTimeout,
+		ErrorLog:          stdlog.New(&serverErrorWriter{logger: logger}, "", 0),
+	}
 
 	// Bind the server lifecycle to ctx: shut down when the node shuts down.
 	go func() {
@@ -92,4 +114,16 @@ func start(ctx context.Context, b *node.Bee, cfg *viper.Viper) (string, error) {
 
 	logger.Info("envelope api listening", "address", ln.Addr().String())
 	return ln.Addr().String(), nil
+}
+
+// serverErrorWriter sends the HTTP server's own errors (bad TLS handshakes,
+// accept errors, panics in handlers) to the envelope logger. Bee writes these
+// to its log sink unconditionally, so they are logged as errors here too.
+type serverErrorWriter struct {
+	logger log.Logger
+}
+
+func (w *serverErrorWriter) Write(p []byte) (int, error) {
+	w.logger.Error(nil, "envelope api server", "error", strings.TrimSpace(string(p)))
+	return len(p), nil
 }

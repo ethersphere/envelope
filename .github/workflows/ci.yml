@@ -77,16 +77,14 @@ jobs:
         run: make test-conformance-node TARGET=bee
         env:
           NODE_LOG: ${{ runner.temp }}/node-bee.log
-      # Known gaps on the envelope (in-process GET /chunks) still fail;
-      # make this step blocking once they are fixed.
+      # Runs even when the bee run failed, so both results show.
       - name: Suite against the envelope
-        id: envelope
-        continue-on-error: true
+        if: ${{ !cancelled() }}
         run: make test-conformance-node TARGET=envelope
         env:
           NODE_LOG: ${{ runner.temp }}/node-envelope.log
       - name: Upload node logs
-        if: failure() || steps.envelope.outcome == 'failure'
+        if: failure()
         uses: actions/upload-artifact@v7
         with:
           name: conformance-node-logs

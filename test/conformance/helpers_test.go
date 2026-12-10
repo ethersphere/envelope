@@ -29,6 +29,14 @@ const missingAddr = "00000000000000000000000000000000000000000000000000000000000
 // zeroAddr is the all-zero address, which bee rejects as a chunk address.
 const zeroAddr = "0000000000000000000000000000000000000000000000000000000000000000"
 
+// client sends only the headers a test sets: with compression left on, Go
+// would add Accept-Encoding: gzip by itself and decompress the reply, hiding
+// what the server sent.
+var client = &http.Client{
+	Timeout:   requestTimeout,
+	Transport: &http.Transport{DisableCompression: true},
+}
+
 // target returns the base URL of the server under test, or skips the test
 // when BEE_API_URL is not set.
 func target(t *testing.T) *url.URL {
@@ -55,9 +63,10 @@ type request struct {
 
 // response is what came back, with the body already read.
 type response struct {
-	status int
-	header http.Header
-	body   string
+	status        int
+	header        http.Header
+	contentLength int64 // -1 when the response has no Content-Length
+	body          string
 }
 
 // do sends req to the server under test and returns the response.
@@ -77,7 +86,7 @@ func do(t *testing.T, base *url.URL, req request) response {
 	for k, v := range req.header {
 		r.Header.Set(k, v)
 	}
-	resp, err := (&http.Client{Timeout: requestTimeout}).Do(r)
+	resp, err := client.Do(r)
 	if err != nil {
 		t.Fatalf("%s %s: %v", method, req.path, err)
 	}
@@ -86,7 +95,7 @@ func do(t *testing.T, base *url.URL, req request) response {
 	if err != nil {
 		t.Fatalf("%s %s: read body: %v", method, req.path, err)
 	}
-	return response{status: resp.StatusCode, header: resp.Header, body: string(b)}
+	return response{status: resp.StatusCode, header: resp.Header, contentLength: resp.ContentLength, body: string(b)}
 }
 
 // wantHeader fails the test unless header name has value want.

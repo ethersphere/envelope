@@ -311,7 +311,6 @@ func TestChunkGetDirect(t *testing.T) {
 	}{
 		{"found", store, found, http.StatusOK, data},
 		{"not found", store, missing, http.StatusNotFound, nil},
-		{"invalid address", store, "zz", http.StatusBadRequest, nil},
 		{"no peers", &fakeChunks{err: topology.ErrNotFound}, found, http.StatusServiceUnavailable, nil},
 		{"other error", &fakeChunks{err: io.ErrUnexpectedEOF}, found, http.StatusInternalServerError, nil},
 		{"no node", nil, found, http.StatusServiceUnavailable, nil},
@@ -335,6 +334,9 @@ func TestChunkGetDirect(t *testing.T) {
 				if ct := resp.Header.Get("Content-Type"); ct != "binary/octet-stream" {
 					t.Fatalf("content-type = %q", ct)
 				}
+			}
+			if got := resp.Header.Get("X-Content-Type-Options"); got != "nosniff" {
+				t.Fatalf("X-Content-Type-Options = %q, want nosniff", got)
 			}
 		})
 	}
