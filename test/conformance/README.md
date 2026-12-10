@@ -1,0 +1,33 @@
+# Conformance suite
+
+Tests you point at a running HTTP server. They check that it behaves like bee's API: status codes, headers and bodies, including the details browsers depend on (CORS, `Origin` and `Host` checks, `nosniff`). The suite must pass against bee itself and against the envelope.
+
+## Run
+
+Start a node with the envelope (see [docs/run-and-test.md](../../docs/run-and-test.md)), then:
+
+```sh
+BEE_API_URL=http://127.0.0.1:1633 make test-conformance   # bee: must pass
+BEE_API_URL=http://127.0.0.1:1733 make test-conformance   # envelope: should pass
+```
+
+- **Without `BEE_API_URL`:** every test skips. `make test` doesn't run the suite at all, because it's behind the `conformance` build tag.
+- **Vet and lint:** `make vet` and `make lint` include the suite, so CI catches compile errors in it.
+
+## Add tests
+
+- **One file per area,** e.g. `cors_test.go` or `range_test.go`, so people can work in parallel.
+- **Every file starts with the license header and `//go:build conformance`,** and uses `package conformance_test`.
+- **Helpers** in `helpers_test.go`:
+  - `target(t)` gives the base URL;
+  - `do(t, base, request{...})` sends a request;
+  - `wantHeader` checks a header.
+- **Write expectations from what bee does,** not from what the envelope does today. Run the test against bee first: it must pass there.
+- **Keep tests independent of node state.** Use addresses nobody stores, error paths, or data the test uploads itself.
+
+## Current tests
+
+| File | What it checks |
+|---|---|
+| `headers_test.go` | `X-Content-Type-Options: nosniff` on API routes, including `GET /chunks` |
+| `host_test.go` | the `Host` header reaches bee: subdomain sites, and a same-origin POST without `Sec-Fetch-Site` |
