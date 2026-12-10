@@ -26,6 +26,9 @@ const requestTimeout = 90 * time.Second
 // missingAddr is a valid chunk address that no one stores.
 const missingAddr = "0000000000000000000000000000000000000000000000000000000000000001"
 
+// zeroAddr is the all-zero address, which bee rejects as a chunk address.
+const zeroAddr = "0000000000000000000000000000000000000000000000000000000000000000"
+
 // target returns the base URL of the server under test, or skips the test
 // when BEE_API_URL is not set.
 func target(t *testing.T) *url.URL {

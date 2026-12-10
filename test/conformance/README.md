@@ -31,3 +31,5 @@ BEE_API_URL=http://127.0.0.1:1733 make test-conformance   # envelope: should pas
 |---|---|
 | `headers_test.go` | `X-Content-Type-Options: nosniff` on API routes, including `GET /chunks` |
 | `host_test.go` | the `Host` header reaches bee: subdomain sites, and a same-origin POST without `Sec-Fetch-Site` |
+| `gzip_test.go` | gzip on API routes when accepted; no gzip on GET for download routes |
+| `errors_test.go` | status, content type and JSON body for invalid addresses, unknown routes and wrong methods; `GET /chunks` accepts a CID like a hex address |
