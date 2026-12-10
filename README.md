@@ -8,7 +8,9 @@ Today the envelope:
 
 - embeds bee through its command hooks (`bee start` plus the envelope's
   flags, subcommands and post-start hook);
-- serves its own API on `--envelope-api-addr` (default `:1733`);
+- serves its own API on `--envelope-api-addr` (default `127.0.0.1:1733`,
+  loopback only like bee's `--api-addr`; use `0.0.0.0:1733` to listen on all
+  interfaces);
 - forwards every request it doesn't serve itself to bee's API unchanged, so its
   port exposes bee's whole API, except `GET /chunks/{address}`,
   which it serves in-process through the node's RPC service.

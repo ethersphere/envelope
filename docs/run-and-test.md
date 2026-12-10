@@ -6,7 +6,7 @@ Checked against envelope `24ebc83` and bee `cli-embedding-poc` @ `7042c54e1`.
 
 `envelope` is a single program that **is bee plus extras**. It contains the whole bee node, compiled in, with the same commands and flags as the `bee` binary (`start`, `init`, `version`, …). On top of that it adds:
 
-- **A second HTTP port**, the envelope API (`--envelope-api-addr`, default `:1733`), next to bee's own API (`--api-addr`, default `:1633`). Both run in the same process.
+- **A second HTTP port**, the envelope API (`--envelope-api-addr`, default `127.0.0.1:1733`), next to bee's own API (`--api-addr`, default `127.0.0.1:1633`). Both run in the same process and listen on loopback only by default. The envelope forwards bee's whole API, including wallet, stake and withdraw, so expose it to the network (`0.0.0.0:1733`) only on purpose.
 - **The whole bee API on that second port.** Every request is forwarded to bee's API unchanged, WebSockets included. A client such as bee-js can point at the envelope port instead of bee's and see no difference.
 - **Endpoints served by the envelope itself** instead of bee's HTTP API. Today:
   - `GET /chunks/{address}`, which goes straight into the node through bee's `node.RPCService`;

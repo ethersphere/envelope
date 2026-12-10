@@ -23,8 +23,11 @@ import (
 )
 
 const (
-	optionEnvelopeAPIAddr  = "envelope-api-addr"
-	defaultEnvelopeAPIAddr = ":1733"
+	optionEnvelopeAPIAddr = "envelope-api-addr"
+	// defaultEnvelopeAPIAddr listens on loopback only, like bee's own
+	// --api-addr: the envelope forwards bee's whole API, including wallet,
+	// stake and withdraw endpoints.
+	defaultEnvelopeAPIAddr = "127.0.0.1:1733"
 
 	shutdownTimeout = 5 * time.Second
 )
@@ -38,7 +41,7 @@ type Api struct {
 
 // Flags registers the envelope's flags onto bee's start command.
 func Flags(fs *pflag.FlagSet) {
-	fs.String(optionEnvelopeAPIAddr, defaultEnvelopeAPIAddr, "envelope high-level API listen address")
+	fs.String(optionEnvelopeAPIAddr, defaultEnvelopeAPIAddr, "envelope API listen address (e.g. 0.0.0.0:1733 for all interfaces)")
 }
 
 // Start is the post-node-start hook. It boots the envelope's HTTP API in a
