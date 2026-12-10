@@ -7,14 +7,38 @@ package envapi
 import (
 	"context"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
 )
+
+// TestDefaultListenAddrIsLoopback checks that, without --envelope-api-addr,
+// the envelope listens on loopback only, like bee's own API: it forwards bee's
+// whole API, including wallet, stake and withdraw endpoints.
+func TestDefaultListenAddrIsLoopback(t *testing.T) {
+	fs := pflag.NewFlagSet("start", pflag.ContinueOnError)
+	Flags(fs)
+	f := fs.Lookup(optionEnvelopeAPIAddr)
+	if f == nil {
+		t.Fatalf("flag --%s not registered", optionEnvelopeAPIAddr)
+	}
+	host, port, err := net.SplitHostPort(f.DefValue)
+	if err != nil {
+		t.Fatalf("parse default %q: %v", f.DefValue, err)
+	}
+	if ip := net.ParseIP(host); ip == nil || !ip.IsLoopback() {
+		t.Fatalf("default host = %q, want a loopback address", host)
+	}
+	if port != "1733" {
+		t.Fatalf("default port = %q, want 1733", port)
+	}
+}
 
 // TestStartServesPingAndShutsDown drives the testable core of the post-node
 // hook: it listens on an ephemeral port (nil node, which the test route does
