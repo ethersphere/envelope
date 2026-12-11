@@ -83,12 +83,22 @@ How to run one isolated node and check the envelope by hand: [docs/run-and-test.
 ## Development
 
 ```sh
-make build    # compile all packages
-make test     # unit tests (make test-race for the race detector)
+make build        # compile all packages
+make build-cross  # compile for every release platform (Linux, macOS, Windows)
+make test         # unit tests (make test-race for the race detector)
 make vet
-make lint     # golangci-lint, see .golangci.yml
-make format   # gofumpt
+make lint         # golangci-lint, see .golangci.yml
+make format       # gofumpt
+make fuzz FUZZPKG=./internal/envapi/...   # fuzz each target for FUZZTIME (10s)
+make fuzz-regression                      # replay the fuzz seed corpus only
 ```
+
+Changes go through pull requests (agreed, not enforced: `main` has no branch
+protection). PR titles follow
+[Conventional Commits](https://www.conventionalcommits.org) as in bee
+(`commitlint.config.js`), so a squash merge leaves a conventional commit on
+`main`. Code copied from bee lints as it does in bee: `.golangci.yml` carries
+bee's exclusions. Its dependencies still have to be added to `go.mod`.
 
 ## Layout
 

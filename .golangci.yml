@@ -32,7 +32,8 @@ linters:
     goheader:
       values:
         regexp:
-          date: 20[2-9][0-9]
+          # bee's files start in 2018; code copied from bee keeps its year.
+          date: 20[1-9][0-9]
       template: |-
         Copyright {{date}} The Swarm Authors. All rights reserved.
         Use of this source code is governed by a BSD-style
@@ -55,6 +56,31 @@ linters:
       - linters:
           - goconst
         path: _test\.go
+      # The exclusions below come from bee's .golangci.yml, so bee packages
+      # copied into this repository lint as they do in bee. Paths are not
+      # bee's, because copies can live anywhere here.
+      # Code from go-ethereum keeps its own license header.
+      - linters:
+          - goheader
+        text: go-ethereum Authors
+      # bee's API and pushsync tests discard several return values at once.
+      - linters:
+          - dogsled
+        path: _test\.go
+      # bee's log package tests share global state and cannot run in parallel.
+      - linters:
+          - paralleltest
+        path: (^|/)log/
+      - linters:
+          - staticcheck
+        text: 'SA5008: should encoding/json ignore this field or name it "-"\? Either use `json:"-"` to ignore the field or use `json:"''-'',"` to specify "-" as the name'
+      - linters:
+          - staticcheck
+        text: "SA5008: malformed `json` tag: invalid trailing ',' character"
+    paths:
+      - third_party$
+      - builtin$
+      - examples$
 formatters:
   enable:
     - gofumpt
