@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/ethersphere/bee/v2/pkg/log"
+	"github.com/ethersphere/bee/v2/pkg/node"
 	"github.com/ethersphere/bee/v2/pkg/storage"
 	"github.com/ethersphere/bee/v2/pkg/swarm"
 	"github.com/ethersphere/bee/v2/pkg/topology"
@@ -338,9 +339,18 @@ func TestBeeAPIURL(t *testing.T) {
 type fakeChunks struct {
 	chunks map[string][]byte
 	err    error
+
+	// Uploads: what UploadChunk got, and what it answers.
+	uploads   []fakeUpload
+	uploadErr error
 }
 
-func (f *fakeChunks) GetChunk(_ context.Context, addr swarm.Address) (swarm.Chunk, error) {
+type fakeUpload struct {
+	addr        swarm.Address
+	data, stamp []byte
+}
+
+func (f *fakeChunks) RetrieveChunk(_ context.Context, addr swarm.Address, _ bool) (swarm.Chunk, error) {
 	if f.err != nil {
 		return nil, f.err
 	}
@@ -349,6 +359,14 @@ func (f *fakeChunks) GetChunk(_ context.Context, addr swarm.Address) (swarm.Chun
 		return nil, storage.ErrNotFound
 	}
 	return swarm.NewChunk(addr, data), nil
+}
+
+func (f *fakeChunks) UploadChunk(_ context.Context, addr swarm.Address, data, stamp []byte) (*node.UploadReceipt, error) {
+	f.uploads = append(f.uploads, fakeUpload{addr: addr, data: data, stamp: stamp})
+	if f.uploadErr != nil {
+		return nil, f.uploadErr
+	}
+	return &node.UploadReceipt{Address: addr}, nil
 }
 
 // TestChunkGetDirect checks that GET /chunks/{address} is served from the

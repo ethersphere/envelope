@@ -10,6 +10,7 @@ Checked against envelope `24ebc83` and bee `cli-embedding-poc` @ `7042c54e1`.
 - **The whole bee API on that second port.** Every request is forwarded to bee's API unchanged, WebSockets included. A client such as bee-js can point at the envelope port instead of bee's and see no difference.
 - **Endpoints served by the envelope itself** instead of bee's HTTP API. Today:
   - `GET /chunks/{address}`, which goes straight into the node through bee's `node.RPCService`;
+  - `POST /chunks` with a stamp the client signed (`Swarm-Postage-Stamp`) and no tag, pushed through `node.RPCService` (`UploadChunk`, per the Chunk RPC SWIP). Uploads the node stamps (`Swarm-Postage-Batch-Id`), tagged uploads and bodies that aren't a chunk still go to bee;
   - `/envelope/ping`.
 - **One extra command,** `envelope-info`.
 
@@ -72,6 +73,7 @@ What the envelope tests cover:
 | `TestUpgradeForwardedToBee` | A WebSocket-style upgrade passes through, and data flows both ways |
 | `TestChunkWritePassthrough`, `TestChunksBeeUnavailable` | `POST /chunks` headers and body; 502 when bee's API is down |
 | `TestChunkGetDirect` | In-process `GET /chunks/{address}`: found, not found, no peers, bad address |
+| `TestChunkPostInProcess`, `TestChunkPostFallsBackToBee`, `TestChunkPostErrors`, `TestChunkPostGzip`, `TestChunkPostCrossOrigin` | In-process `POST /chunks`: CAC and SOC pushed with the caller's stamp and bee's 201 response; what goes to bee instead (with its whole body); bee's status and message per failure; gzip; cross-origin rejection and CORS headers |
 | `TestParseVerbosity` and others | Logging levels |
 
 ## 4. Run one isolated node

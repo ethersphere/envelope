@@ -27,6 +27,7 @@ The CORS tests expect a node started without `--cors-allowed-origins`, as `make 
   ```sh
   BEE_API_URL=http://127.0.0.1:1733 BEE_BATCH_ID=<batch id> make test-conformance
   ```
+- **Direct uploads:** `TestStampedChunkUpload` pushes a chunk without a tag, which needs a full node or a node with peers; on a light node without peers it skips. The error cases of `stamped_chunk_test.go` need neither, and the unknown-batch ones need no batch, so CI runs them.
 - **Request timeout:** each request may take up to 3 minutes. On a node with peers, bee can search the network for a missing address for more than 90 s before it answers. Set `BEE_REQUEST_TIMEOUT` (a Go duration, e.g. `5m`) to change it.
 - **Comparing speed:** on a node with peers, run bee and the envelope one after the other and the second is faster: bee caches retrieved chunks and remembers recent "not found" answers. Swap the order before reading anything into timings.
 - **Without `BEE_API_URL`:** every test skips. `make test` doesn't run the suite at all, because it's behind the `conformance` build tag.
@@ -53,4 +54,5 @@ The CORS tests expect a node started without `--cors-allowed-origins`, as `make 
 | `errors_test.go` | status, content type and JSON body for invalid addresses, unknown routes and wrong methods; `GET /chunks` accepts a CID like a hex address |
 | `cors_test.go` | CORS headers for the server's own origin and none for another origin, on `GET /chunks` and proxied routes |
 | `data_test.go` | needs `BEE_BATCH_ID`: `/bytes` references equal bee's splitter (default redundancy) and downloads match; `GET /chunks` of an upload, with `Swarm-Cache: false` too; `/bzz` file reference, 308 trailing-slash redirects (relative `Location`, query kept, any `Host`), website index/error documents; Range (206, `Content-Range`, 416, multipart); ACT on `GET /chunks` and `/bytes` |
+| `stamped_chunk_test.go` | `POST /chunks` with a stamp the client signed (`Swarm-Postage-Stamp`, from `POST /envelope/{address}`): bee's answers to an unknown batch (also with a bad body), malformed stamps, a stamp for another chunk and a short body; with `BEE_BATCH_ID` and a node that can push (full, or with peers; skips otherwise), a direct upload: 201, `reference`, headers, and the chunk reads back |
 | `server_test.go` | `Content-Length` kept when the client doesn't accept gzip; a client that never finishes its headers is disconnected after about 3 s |

@@ -12,8 +12,9 @@ Today the envelope:
   loopback only like bee's `--api-addr`; use `0.0.0.0:1733` to listen on all
   interfaces);
 - forwards every request it doesn't serve itself to bee's API unchanged, so its
-  port exposes bee's whole API, except `GET /chunks/{address}`,
-  which it serves in-process through the node's RPC service.
+  port exposes bee's whole API, except two routes it serves in-process
+  through the node's RPC service: `GET /chunks/{address}`, and `POST /chunks`
+  with a stamp the client signed (`Swarm-Postage-Stamp`, no tag).
 
 ## Bee dependency
 

@@ -7,6 +7,7 @@ package envapi
 import (
 	"bytes"
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -20,11 +21,16 @@ import (
 	"unicode/utf8"
 
 	beeapi "github.com/ethersphere/bee/v2/pkg/api"
+	"github.com/ethersphere/bee/v2/pkg/cac"
 	"github.com/ethersphere/bee/v2/pkg/jsonhttp"
 	"github.com/ethersphere/bee/v2/pkg/log"
+	"github.com/ethersphere/bee/v2/pkg/node"
+	"github.com/ethersphere/bee/v2/pkg/postage"
+	"github.com/ethersphere/bee/v2/pkg/soc"
 	"github.com/ethersphere/bee/v2/pkg/storage"
 	"github.com/ethersphere/bee/v2/pkg/swarm"
 	"github.com/ethersphere/bee/v2/pkg/topology"
+	"github.com/gorilla/handlers"
 	"github.com/spf13/viper"
 )
 
@@ -121,6 +127,24 @@ func (api *Api) newRouter() http.Handler {
 		chunkGet.ServeHTTP(w, r)
 	}))
 
+	// Chunk write: POST /chunks with a chunk and a stamp the caller signed
+	// (Swarm-Postage-Stamp), and no tag, is pushed in-process through the
+	// node's RPC service. Bee gets everything else: uploads the node stamps
+	// itself (batch ID), tagged (deferred) uploads, malformed stamps, and
+	// bodies that are not a chunk, so bee gives its own answer to them. Bee
+	// compresses the responses of POST routes for clients that accept gzip;
+	// so does this.
+	mux.Handle("POST /chunks", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		up, ok := api.inProcessUpload(r)
+		if !ok {
+			proxy.ServeHTTP(w, r)
+			return
+		}
+		handlers.CompressHandler(own(func(w http.ResponseWriter, r *http.Request) {
+			api.chunkPostHandler(w, r, up)
+		})).ServeHTTP(w, r)
+	}))
+
 	// Everything the envelope doesn't serve itself goes to bee's API
 	// unchanged, so the envelope port exposes bee's whole API: method, path,
 	// query, headers and body are forwarded, and bee's status, headers and
@@ -176,7 +200,7 @@ func (api *Api) chunkGetHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	chunk, err := api.chunks.GetChunk(r.Context(), address)
+	chunk, err := api.chunks.RetrieveChunk(r.Context(), address, false)
 	if err != nil {
 		switch {
 		case errors.Is(err, storage.ErrNotFound):
@@ -192,6 +216,127 @@ func (api *Api) chunkGetHandler(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "binary/octet-stream")
 	w.Header().Set("Content-Length", strconv.Itoa(len(chunk.Data())))
 	_, _ = io.Copy(w, bytes.NewReader(chunk.Data()))
+}
+
+// chunkUpload is a POST /chunks request the envelope pushes itself.
+type chunkUpload struct {
+	addr        swarm.Address
+	data, stamp []byte
+}
+
+// inProcessUpload reports whether a POST /chunks request is one the envelope
+// pushes itself, and returns it: a node to push with, a valid serialized
+// stamp in Swarm-Postage-Stamp, neither Swarm-Postage-Batch-Id nor Swarm-Tag,
+// and a body that is a chunk. It reads the body; when it returns false, the
+// request still carries the whole body, for bee.
+func (api *Api) inProcessUpload(r *http.Request) (chunkUpload, bool) {
+	if api.chunks == nil {
+		return chunkUpload{}, false
+	}
+	if _, ok := r.Header[beeapi.SwarmPostageBatchIdHeader]; ok {
+		return chunkUpload{}, false
+	}
+	if _, ok := r.Header[beeapi.SwarmTagHeader]; ok {
+		return chunkUpload{}, false
+	}
+	stamp, err := hex.DecodeString(r.Header.Get(beeapi.SwarmPostageStampHeader))
+	if err != nil || len(stamp) == 0 {
+		return chunkUpload{}, false
+	}
+	if err := new(postage.Stamp).UnmarshalBinary(stamp); err != nil {
+		return chunkUpload{}, false
+	}
+	if r.ContentLength > swarm.SocMaxChunkSize {
+		return chunkUpload{}, false
+	}
+
+	data, err := io.ReadAll(io.LimitReader(r.Body, swarm.SocMaxChunkSize+1))
+	// Whatever happens next, bee must be able to read the body as it came.
+	r.Body = struct {
+		io.Reader
+		io.Closer
+	}{io.MultiReader(bytes.NewReader(data), r.Body), r.Body}
+	if err != nil || len(data) > swarm.SocMaxChunkSize || len(data) < swarm.SpanSize {
+		return chunkUpload{}, false
+	}
+	addr, err := chunkAddress(data)
+	if err != nil {
+		return chunkUpload{}, false
+	}
+	return chunkUpload{addr: addr, data: data, stamp: stamp}, true
+}
+
+// chunkPostHandler mirrors bee's POST /chunks for a chunk the caller has
+// stamped, but pushes it through the node's RPC service instead of bee's
+// HTTP API: same statuses, messages and response.
+//
+// One difference is deliberate: the stamp's bucket and index are checked
+// before the push (as the Chunk RPC SWIP requires), so a stamp the network
+// would reject gets 400 here instead of a failed push.
+func (api *Api) chunkPostHandler(w http.ResponseWriter, r *http.Request, up chunkUpload) {
+	if _, err := api.chunks.UploadChunk(r.Context(), up.addr, up.data, up.stamp); err != nil {
+		status, msg := chunkUploadError(err)
+		api.log().Debug("chunk upload failed", "chunk_address", up.addr, "error", err)
+		jsonhttp.Respond(w, status, msg)
+		return
+	}
+
+	w.Header().Set(beeapi.AccessControlExposeHeaders, beeapi.SwarmTagHeader)
+	jsonhttp.Created(w, struct {
+		Reference swarm.Address `json:"reference"`
+	}{Reference: up.addr})
+}
+
+// chunkAddress returns the address of uploaded chunk data the way bee does:
+// a content-addressed chunk if the data is one, otherwise a valid
+// single-owner chunk.
+func chunkAddress(data []byte) (swarm.Address, error) {
+	if ch, err := cac.NewWithDataSpan(data); err == nil {
+		return ch.Address(), nil
+	}
+	sch, err := soc.FromChunk(swarm.NewChunk(swarm.EmptyAddress, data))
+	if err != nil {
+		return swarm.ZeroAddress, err
+	}
+	ch, err := sch.Chunk()
+	if err != nil {
+		return swarm.ZeroAddress, err
+	}
+	if !soc.Valid(ch) {
+		return swarm.ZeroAddress, errors.New("invalid soc chunk")
+	}
+	return ch.Address(), nil
+}
+
+// chunkUploadError maps an UploadChunk error to the status and message bee's
+// POST /chunks gives for the same failure.
+func chunkUploadError(err error) (int, string) {
+	var chErr *node.ChunkError
+	if !errors.As(err, &chErr) || chErr.Code != node.ChunkErrorInvalid {
+		// The push failed: bee reports it when the upload session ends.
+		return http.StatusInternalServerError, "done split failed"
+	}
+	switch {
+	case errors.Is(err, storage.ErrNotFound), errors.Is(err, postage.ErrChainDisabled):
+		// bee looks up the stamp's batch before anything else.
+		return http.StatusBadRequest, "invalid batch id"
+	case errors.Is(err, postage.ErrOwnerMismatch):
+		return http.StatusBadRequest, "stamp signature is invalid"
+	case errors.Is(err, postage.ErrBucketMismatch), errors.Is(err, postage.ErrInvalidIndex):
+		return http.StatusBadRequest, "stamp is invalid"
+	case errors.Is(err, node.ErrChunkInvalidAddress), errors.Is(err, node.ErrChunkInvalidData):
+		return http.StatusInternalServerError, "create chunk error"
+	default:
+		// A stamp whose signer can't be recovered: bee fails the write.
+		return http.StatusInternalServerError, "chunk write error"
+	}
+}
+
+func (api *Api) log() log.Logger {
+	if api.logger == nil {
+		return log.Noop
+	}
+	return api.logger
 }
 
 // noSniffHandler sets X-Content-Type-Options: nosniff, as bee does on every
@@ -216,13 +361,16 @@ var corsAllowedHeaders = strings.Join([]string{
 	beeapi.SwarmSocFieldsHeader, beeapi.SwarmCacheWrappedChunkHeader, beeapi.SwarmCacheHeader,
 }, ", ")
 
-// newCORSHandler sets CORS response headers the way bee's corsHandler does,
-// from the same cors-allowed-origins option. The envelope's own routes are all
-// reads, so bee's rejection of cross-origin state-changing requests does not
-// apply here.
+// newCORSHandler does what bee's corsHandler does, from the same
+// cors-allowed-origins option: it rejects state-changing requests from pages
+// that may not use the API, and sets the CORS response headers.
 func newCORSHandler(allowedOrigins []string, h http.Handler) http.Handler {
 	wildcard := slices.Contains(allowedOrigins, "*")
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if isForbiddenCrossOriginRequest(r, allowedOrigins) {
+			jsonhttp.Forbidden(w, "cross origin request not allowed")
+			return
+		}
 		if o := r.Header.Get("Origin"); o != "" && checkOrigin(r, allowedOrigins) {
 			// A wildcard lets any page read responses, so it must not also
 			// grant access to credentialed requests.
@@ -236,6 +384,33 @@ func newCORSHandler(allowedOrigins []string, h http.Handler) http.Handler {
 		}
 		h.ServeHTTP(w, r)
 	})
+}
+
+// isForbiddenCrossOriginRequest reports whether r is a state-changing request
+// sent by a browser from a page that may not use the API, as bee decides it:
+// Sec-Fetch-Site when the browser sets it, otherwise the Origin host against
+// the request host. The scheme is ignored, as in bee.
+func isForbiddenCrossOriginRequest(r *http.Request, allowedOrigins []string) bool {
+	switch r.Method {
+	case http.MethodGet, http.MethodHead, http.MethodOptions:
+		return false
+	}
+
+	origin := r.Header.Get("Origin")
+	allowed := isOriginListed(origin, allowedOrigins) || slices.Contains(allowedOrigins, "*")
+
+	switch r.Header.Get("Sec-Fetch-Site") {
+	case "same-origin", "none":
+		return false
+	case "same-site", "cross-site":
+		return !allowed
+	}
+
+	if origin == "" || allowed {
+		return false
+	}
+	u, err := url.Parse(origin)
+	return err != nil || !strings.EqualFold(u.Host, r.Host)
 }
 
 // isOriginListed reports whether origin is one of the allowed origins, not
