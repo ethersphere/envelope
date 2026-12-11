@@ -34,6 +34,48 @@ make binary            # dist/envelope
 All of bee's commands and flags work as in bee; `start` also takes
 `--envelope-api-addr`.
 
+`envelope-info` prints the envelope's git commit and the bee version it
+embeds.
+
+## Configuration
+
+The same as bee's: flags, then `BEE_*` environment variables, then the YAML
+config file (`--config`, default `$HOME/.bee.yaml`), then defaults. The
+envelope's own option follows the same rules:
+
+| Flag | Environment | YAML key | Default |
+|---|---|---|---|
+| `--envelope-api-addr` | `BEE_ENVELOPE_API_ADDR` | `envelope-api-addr` | `127.0.0.1:1733` |
+
+`printconfig` lists it with bee's options.
+
+bee's own API (`--api-addr`, default `127.0.0.1:1633`) keeps running; the
+envelope forwards the routes it does not serve itself to it. Keep it on
+localhost so that clients only reach the envelope.
+
+## Docker
+
+```sh
+docker build -t envelope .                                  # bee from cli-embedding-poc
+docker build --build-arg BEE_REF=<bee commit> -t envelope .  # pinned bee
+docker run -p 1733:1733 -p 1634:1634 -v bee-data:/home/bee/.bee envelope start ...
+```
+
+The image follows bee's: same user (uid 999) and data volume
+(`/home/bee/.bee`), so a bee volume mounts unchanged. Inside the container the
+envelope API listens on `:1733`; bee's API stays on `127.0.0.1:1633` and is
+not exposed.
+
+## Release builds
+
+```sh
+make release-binaries   # dist/release: linux, macOS and Windows binaries + SHA256SUMS
+```
+
+The "Release build" workflow (run by hand, or on a `v*` tag) builds the
+binaries and the Docker image and keeps them as workflow artifacts. It
+publishes nothing.
+
 ## Run and test
 
 How to run one isolated node and check the envelope by hand: [docs/run-and-test.md](docs/run-and-test.md).

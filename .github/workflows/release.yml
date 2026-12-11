@@ -1,0 +1,76 @@
+name: Release build
+
+# Builds the release binaries and the Docker image, and keeps them as workflow
+# artifacts. Nothing is published: no GitHub release, no image registry.
+on:
+  workflow_dispatch:
+    inputs:
+      bee_ref:
+        description: bee branch, tag or commit to embed
+        default: cli-embedding-poc
+  push:
+    tags: ["v*"]
+
+env:
+  GOWORK: "off"
+  BEE_REF: ${{ inputs.bee_ref || 'cli-embedding-poc' }}
+
+jobs:
+  binaries:
+    name: Binaries
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: envelope
+    steps:
+      - name: Checkout envelope
+        uses: actions/checkout@v7
+        with:
+          path: envelope
+      # go.mod replaces bee with ../bee. Full history for bee's version tag.
+      - name: Checkout bee
+        uses: actions/checkout@v7
+        with:
+          repository: ethersphere/bee
+          ref: ${{ env.BEE_REF }}
+          path: bee
+          fetch-depth: 0
+      - name: Setup Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: envelope/go.mod
+          cache-dependency-path: envelope/go.sum
+      - name: Build
+        run: make release-binaries
+      - name: Record versions
+        run: |
+          {
+            echo "bee ref: $BEE_REF ($(git -C ../bee rev-parse HEAD))"
+            ./dist/release/envelope-linux-amd64 envelope-info
+          } | tee dist/release/VERSIONS
+          cat dist/release/VERSIONS >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload binaries
+        uses: actions/upload-artifact@v7
+        with:
+          name: envelope-binaries
+          path: envelope/dist/release/
+
+  image:
+    name: Docker image
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout envelope
+        uses: actions/checkout@v7
+      - name: Build image
+        run: docker build --build-arg BEE_REF="$BEE_REF" -t envelope:ci .
+      - name: Smoke test
+        run: |
+          docker run --rm envelope:ci envelope-info
+          docker run --rm envelope:ci printconfig 2>&1 | grep -x 'envelope-api-addr: :1733'
+      - name: Save image
+        run: docker save envelope:ci | gzip > envelope-image.tar.gz
+      - name: Upload image
+        uses: actions/upload-artifact@v7
+        with:
+          name: envelope-image
+          path: envelope-image.tar.gz

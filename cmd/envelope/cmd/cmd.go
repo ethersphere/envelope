@@ -14,12 +14,16 @@ import (
 )
 
 // NewCommand returns bee's root command with the envelope mounted onto it.
-func NewCommand() (*beecmd.Command, error) {
-	c, err := beecmd.NewCommand(
+// Extra options, such as arguments and outputs for tests, are applied after
+// the envelope's own.
+func NewCommand(opts ...beecmd.Option) (*beecmd.Command, error) {
+	c, err := beecmd.NewCommand(append([]beecmd.Option{
 		beecmd.WithExtraCommands(extraCommands()...),
 		beecmd.WithCommandFlags("start", envapi.Flags),
+		// printconfig lists and validates the same keys as start.
+		beecmd.WithCommandFlags("printconfig", envapi.Flags),
 		beecmd.WithPostNodeStart(envapi.Start),
-	)
+	}, opts...)...)
 	if err != nil {
 		return nil, fmt.Errorf("build command: %w", err)
 	}

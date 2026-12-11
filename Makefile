@@ -45,6 +45,23 @@ binary: dist FORCE
 dist:
 	mkdir $@
 
+# Release binaries for the platforms bee ships, with a SHA256SUMS file listing
+# them, in dist/release. Each one is built like `make binary`.
+RELEASE_PLATFORMS ?= linux/amd64 linux/arm64 linux/arm darwin/amd64 darwin/arm64 windows/amd64
+
+.PHONY: release-binaries
+release-binaries: export CGO_ENABLED=0
+release-binaries: export GOARM=7
+release-binaries: dist FORCE
+	mkdir -p dist/release
+	set -e; files=; for p in $(RELEASE_PLATFORMS); do \
+		os=$${p%/*}; arch=$${p#*/}; ext=; [ "$$os" = windows ] && ext=.exe; \
+		f=$(BINARY)-$$os-$$arch$$ext; echo "build $$f"; \
+		GOOS=$$os GOARCH=$$arch $(GO) build -trimpath -ldflags "$(LDFLAGS)" -o dist/release/$$f ./cmd/envelope; \
+		files="$$files $$f"; \
+	done; \
+	cd dist/release && sha256sum $$files > SHA256SUMS
+
 .PHONY: build
 build: export CGO_ENABLED=0
 build:
