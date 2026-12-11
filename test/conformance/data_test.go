@@ -309,8 +309,11 @@ func TestRange(t *testing.T) {
 	}
 }
 
-// TestACTChunk checks that GET /chunks and GET /bytes decrypt an ACT
-// reference when the ACT headers are given, as bee does.
+// TestACTChunk checks how GET /bytes and GET /chunks treat an ACT reference
+// when the ACT headers are given, as bee does. Since bee#5744 an ACT upload is
+// always encrypted, so the decrypted reference is 64 bytes (address and key):
+// GET /bytes reads the data with it, and GET /chunks rejects it, because a
+// chunk address is 32 bytes.
 func TestACTChunk(t *testing.T) {
 	t.Parallel()
 	base := target(t)
@@ -329,13 +332,12 @@ func TestACTChunk(t *testing.T) {
 	}
 	act := map[string]string{"Swarm-Act-Publisher": a.PublicKey, "Swarm-Act-History-Address": history}
 
-	chunk := do(t, base, request{path: "/chunks/" + ref, header: act})
-	want := string(binary.LittleEndian.AppendUint64(nil, uint64(len(data)))) + data
-	if chunk.status != http.StatusOK || chunk.body != want {
-		t.Fatalf("GET /chunks with ACT: status %d, body %q; want 200, %q", chunk.status, chunk.body, want)
-	}
 	file := do(t, base, request{path: "/bytes/" + ref, header: act})
 	if file.status != http.StatusOK || file.body != data {
 		t.Fatalf("GET /bytes with ACT: status %d, body %q; want 200, %q", file.status, file.body, data)
+	}
+	chunk := do(t, base, request{path: "/chunks/" + ref, header: act})
+	if chunk.status != http.StatusBadRequest {
+		t.Fatalf("GET /chunks with ACT: status %d, body %q; want 400", chunk.status, chunk.body)
 	}
 }
