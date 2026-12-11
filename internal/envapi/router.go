@@ -18,12 +18,14 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"unicode/utf8"
 
 	beeapi "github.com/ethersphere/bee/v2/pkg/api"
 	"github.com/ethersphere/bee/v2/pkg/cac"
 	"github.com/ethersphere/bee/v2/pkg/jsonhttp"
 	"github.com/ethersphere/bee/v2/pkg/log"
+	"github.com/ethersphere/bee/v2/pkg/log/httpaccess"
 	"github.com/ethersphere/bee/v2/pkg/node"
 	"github.com/ethersphere/bee/v2/pkg/postage"
 	"github.com/ethersphere/bee/v2/pkg/pusher"
@@ -83,24 +85,48 @@ func newBeeProxy(target *url.URL, logger log.Logger) *httputil.ReverseProxy {
 			r.Out.Host = r.In.Host
 		},
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
+			msg := proxyErrorMessage(err)
 			if errors.Is(err, context.Canceled) {
 				// The client went away; bee is fine.
 				logger.Debug("proxy request canceled by client", "method", r.Method, "path", r.URL.Path)
 			} else {
-				logger.Error(err, "bee api unavailable", "method", r.Method, "path", r.URL.Path, "bee", target.String())
+				logger.Error(err, msg, "method", r.Method, "path", r.URL.Path, "bee", target.String())
 			}
-			http.Error(w, fmt.Sprintf("bee api unavailable: %v", err), http.StatusBadGateway)
+			http.Error(w, fmt.Sprintf("%s: %v", msg, err), http.StatusBadGateway)
 		},
 	}
+}
+
+// proxyErrorMessage says what went wrong when the proxy got no response from
+// bee: bee could not be reached, or bee took the request and closed the
+// connection without answering, as it does when one of its handlers panics.
+// Only the first means bee's API is down.
+func proxyErrorMessage(err error) string {
+	var opErr *net.OpError
+	if errors.As(err, &opErr) && opErr.Op == "dial" {
+		return "bee api unavailable"
+	}
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, syscall.ECONNRESET) {
+		return "bee closed the connection without a response"
+	}
+	return "bee api unavailable"
 }
 
 func (api *Api) newRouter() http.Handler {
 	mux := http.NewServeMux()
 
+	logger := api.logger
+	if logger == nil {
+		logger = log.Noop
+	}
+
 	// Routes the envelope serves itself get the same response headers bee
-	// adds to its own routes. Proxied routes don't: bee sets them there.
+	// adds to its own routes, and an access log entry like bee's ("envelope
+	// api access", at debug level). Proxied routes get neither here: bee sets
+	// the headers and logs the request itself.
+	accessLog := httpaccess.NewHTTPAccessLogHandler(logger, nil, "envelope api access")
 	own := func(h http.HandlerFunc) http.Handler {
-		return noSniffHandler(newCORSHandler(api.corsAllowedOrigins, h))
+		return accessLog(noSniffHandler(newCORSHandler(api.corsAllowedOrigins, h)))
 	}
 
 	mux.Handle("/envelope/ping", own(func(w http.ResponseWriter, r *http.Request) {
@@ -108,10 +134,6 @@ func (api *Api) newRouter() http.Handler {
 		fmt.Fprintln(w, "pong")
 	}))
 
-	logger := api.logger
-	if logger == nil {
-		logger = log.Noop
-	}
 	proxy := newBeeProxy(api.beeURL, logger)
 
 	// Chunk read: GET /chunks/{address} for a plain hex address is served
