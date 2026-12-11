@@ -26,6 +26,7 @@ import (
 	"github.com/ethersphere/bee/v2/pkg/log"
 	"github.com/ethersphere/bee/v2/pkg/node"
 	"github.com/ethersphere/bee/v2/pkg/postage"
+	"github.com/ethersphere/bee/v2/pkg/pusher"
 	"github.com/ethersphere/bee/v2/pkg/soc"
 	"github.com/ethersphere/bee/v2/pkg/storage"
 	"github.com/ethersphere/bee/v2/pkg/swarm"
@@ -318,6 +319,9 @@ func chunkUploadError(err error) (int, string) {
 	var chErr *node.ChunkError
 	if !errors.As(err, &chErr) || chErr.Code != node.ChunkErrorInvalid {
 		// The push failed: bee reports it when the upload session ends.
+		if errors.Is(err, pusher.ErrCouldNotSync) {
+			return http.StatusInternalServerError, "could not sync chunk"
+		}
 		return http.StatusInternalServerError, "done split failed"
 	}
 	switch {

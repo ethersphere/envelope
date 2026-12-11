@@ -212,7 +212,7 @@ func TestChunkPostErrors(t *testing.T) {
 		{"wrong signer", ch.Data(), invalid(postage.ErrOwnerMismatch), http.StatusBadRequest, "stamp signature is invalid"},
 		{"wrong bucket", ch.Data(), invalid(postage.ErrBucketMismatch), http.StatusBadRequest, "stamp is invalid"},
 		{"signer not recoverable", ch.Data(), invalid(io.ErrUnexpectedEOF), http.StatusInternalServerError, "chunk write error"},
-		{"no node took it", ch.Data(), failed(node.ChunkErrorUnavailable, pusher.ErrCouldNotSync), http.StatusInternalServerError, "done split failed"},
+		{"no node took it", ch.Data(), failed(node.ChunkErrorUnavailable, pusher.ErrCouldNotSync), http.StatusInternalServerError, "could not sync chunk"},
 		{"timeout", ch.Data(), failed(node.ChunkErrorInternal, context.DeadlineExceeded), http.StatusInternalServerError, "done split failed"},
 	}
 	for _, tc := range tests {
