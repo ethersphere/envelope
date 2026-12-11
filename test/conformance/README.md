@@ -20,7 +20,7 @@ make test-conformance-node TARGET=envelope   # the same against the envelope
 
 CI runs both, and both must pass. Node logs are uploaded as an artifact when a run fails.
 
-The CORS tests expect a node started without `--cors-allowed-origins`, as `make test-conformance-node` does.
+- **CORS:** the tests that use a listed origin need the node started with exactly one `--cors-allowed-origins` value and `BEE_CORS_ALLOWED_ORIGIN` set to it. `make test-conformance-node` does both, with `https://allowed.example` (change it with `CORS_ALLOWED_ORIGIN`). Without `BEE_CORS_ALLOWED_ORIGIN` those tests skip. The node must not list `*` or `https://other.example`.
 
 - **Data tests:** set `BEE_BATCH_ID` to a usable postage batch of the node to also run the tests that upload (`data_test.go`). Uploads are deferred, so a node without peers works. Without it they skip; CI doesn't set it.
 
@@ -65,6 +65,7 @@ It reads the spec from `../bee/openapi/Swarm.yaml` by default (`-spec` to change
 | `gzip_test.go` | gzip on API routes when accepted; no gzip on GET for download routes |
 | `errors_test.go` | status, content type and JSON body for invalid addresses, unknown routes and wrong methods; `GET /chunks` accepts a CID like a hex address |
 | `cors_test.go` | CORS headers for the server's own origin and none for another origin, on `GET /chunks` and proxied routes |
+| `cors_rules_test.go` | the exact `Access-Control-Allow-Headers` list; CORS headers for a listed origin; OPTIONS preflight (204, per-route `Access-Control-Allow-Methods`, `Max-Age`, `Allow` for an unlisted origin); 403 for cross-origin writes by `Sec-Fetch-Site` and `Origin`, and the cases that pass; WebSocket upgrades (`/pss/subscribe`, `/chunks/stream`) by `Origin` |
 | `data_test.go` | needs `BEE_BATCH_ID`: `/bytes` references equal bee's splitter (default redundancy) and downloads match; `GET /chunks` of an upload, with `Swarm-Cache: false` too; `/bzz` file reference, 308 trailing-slash redirects (relative `Location`, query kept, any `Host`), website index/error documents; Range (206, `Content-Range`, 416, multipart); ACT on `GET /chunks` and `/bytes` |
 | `head_test.go` | `HEAD /chunks` (404 for an address the node doesn't hold, 400 for invalid ones; with `BEE_BATCH_ID`, 200 for an upload's root chunk); with `BEE_BATCH_ID`: `HEAD /bytes` and `HEAD /bzz` headers without a body (`Content-Length`, `Content-Type`, `Accept-Ranges`, `Etag`, `Content-Disposition`), and the 308 on `/bzz/<ref>` |
 | `soc_test.go` | `/soc` errors (missing SOC, invalid owner, no batch, no `sig`; with `BEE_BATCH_ID`: signature of other data, short body); with `BEE_BATCH_ID`, a round trip: the reference is the SOC address, `GET /soc` returns the payload with `Swarm-Soc-Signature`, `Swarm-Only-Root-Chunk` returns the wrapped chunk, `GET /chunks` the SOC |

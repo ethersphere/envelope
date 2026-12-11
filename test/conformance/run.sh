@@ -9,7 +9,9 @@
 #   test/conformance/run.sh bee        # the suite against bee's own API
 #   test/conformance/run.sh envelope   # the suite against the envelope API
 #
-# The node is ultra-light with no bootnode: no peers, no chain, no stamps. Its
+# The node is ultra-light with no bootnode: no peers, no chain, no stamps. It
+# lists one CORS origin (CORS_ALLOWED_ORIGIN, default https://allowed.example),
+# which the CORS tests use through BEE_CORS_ALLOWED_ORIGIN. Its
 # ports differ from the defaults, so a node you already run is not disturbed.
 # Needs the binary from `make binary` (or ENVELOPE_BIN).
 set -euo pipefail
@@ -20,6 +22,7 @@ bee_addr=${BEE_ADDR:-127.0.0.1:21633}
 env_addr=${ENVELOPE_ADDR:-127.0.0.1:21733}
 p2p_addr=${P2P_ADDR:-127.0.0.1:21634}
 workdir=${WORKDIR:-$(mktemp -d)}
+cors_origin=${CORS_ALLOWED_ORIGIN:-https://allowed.example}
 log=${NODE_LOG:-$workdir/node.log}
 # Remove what the run leaves behind, but keep the log for inspection.
 cleanup() {
@@ -46,6 +49,7 @@ esac
 	--node-mode ultra-light --bootnode "" \
 	--api-addr "$bee_addr" --p2p-addr "$p2p_addr" \
 	--envelope-api-addr "$env_addr" \
+	--cors-allowed-origins "$cors_origin" \
 	--verbosity debug >"$log" 2>&1 &
 node=$!
 trap 'kill $node 2>/dev/null; wait $node 2>/dev/null || true; cleanup' EXIT
@@ -69,4 +73,4 @@ curl -sf "http://$env_addr/health" >/dev/null || {
 }
 
 echo "running the conformance suite against $target ($url)"
-BEE_API_URL=$url make test-conformance
+BEE_API_URL=$url BEE_CORS_ALLOWED_ORIGIN=$cors_origin make test-conformance
