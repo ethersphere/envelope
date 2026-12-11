@@ -274,12 +274,16 @@ func (api *Api) inProcessUpload(r *http.Request) (chunkUpload, bool) {
 // before the push (as the Chunk RPC SWIP requires), so a stamp the network
 // would reject gets 400 here instead of a failed push.
 func (api *Api) chunkPostHandler(w http.ResponseWriter, r *http.Request, up chunkUpload) {
-	if _, err := api.chunks.UploadChunk(r.Context(), up.addr, up.data, up.stamp); err != nil {
+	receipt, err := api.chunks.UploadChunk(r.Context(), up.addr, up.data, up.stamp)
+	if err != nil {
 		status, msg := chunkUploadError(err)
 		api.log().Debug("chunk upload failed", "chunk_address", up.addr, "error", err)
 		jsonhttp.Respond(w, status, msg)
 		return
 	}
+	api.log().Debug("chunk uploaded", "chunk_address", up.addr, "storer", receipt.Storer,
+		"storage_radius", receipt.StorageRadius, "signature", hex.EncodeToString(receipt.Signature),
+		"nonce", hex.EncodeToString(receipt.Nonce))
 
 	w.Header().Set(beeapi.AccessControlExposeHeaders, beeapi.SwarmTagHeader)
 	jsonhttp.Created(w, struct {
