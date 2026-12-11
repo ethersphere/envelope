@@ -89,7 +89,7 @@ func start(ctx context.Context, b *node.Bee, cfg *viper.Viper) (string, error) {
 		corsAllowedOrigins: cfg.GetStringSlice(optionCORSAllowedOrigins),
 	}
 	if b != nil {
-		api.chunks = b.RpcService
+		api.chunks = b.RPCService
 	}
 	srv := &http.Server{
 		Handler:           api.newRouter(),

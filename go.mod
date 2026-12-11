@@ -6,7 +6,7 @@ require (
 	github.com/ethersphere/bee/v2 v2.0.0
 	github.com/gorilla/handlers v1.4.2
 	github.com/spf13/cobra v1.8.1
-	github.com/spf13/pflag v1.0.6
+	github.com/spf13/pflag v1.0.10
 	github.com/spf13/viper v1.7.0
 )
 
