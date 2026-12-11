@@ -38,12 +38,56 @@ jobs:
           cache-dependency-path: envelope/go.sum
       - name: Build and vet
         run: make build vet
+      # Release binaries are built for Linux, macOS and Windows; compile for
+      # each of them so a change that breaks one shows up here.
+      - name: Compile for the release platforms
+        run: make build-cross
       - name: Lint
         run: make lint
       - name: Test
         run: make test
       - name: Test with race detector
         run: make test-race
+
+  # The unit tests on macOS and Windows, as bee runs them. Linux runs them in
+  # Check.
+  test-os:
+    name: Test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    defaults:
+      run:
+        working-directory: envelope
+    steps:
+      - name: Checkout envelope
+        uses: actions/checkout@v7
+        with:
+          path: envelope
+      # go.mod replaces bee with ../bee.
+      - name: Checkout bee
+        uses: actions/checkout@v7
+        with:
+          repository: ethersphere/bee
+          ref: cli-embedding-poc
+          path: bee
+      - name: Setup Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: envelope/go.mod
+          cache-dependency-path: envelope/go.sum
+      - name: Build
+        run: make build
+      # The race detector needs cgo, which the Windows runner lacks; bee skips
+      # it there too.
+      - name: Test with race detector (macOS)
+        if: matrix.os == 'macos-latest'
+        run: make test-race
+      - name: Test (Windows)
+        if: matrix.os == 'windows-latest'
+        run: make test
 
   # Start an isolated node and run the conformance suite against bee's API and
   # against the envelope API. The node has no peers; a geth dev chain and a

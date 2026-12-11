@@ -1,0 +1,53 @@
+name: CodeQL
+
+# Code scanning, as in bee. The build is manual because go.mod replaces bee
+# with ../bee, so bee is checked out next to the envelope first.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: '23 1 * * 2'
+
+permissions: read-all
+
+env:
+  GOWORK: "off"
+
+jobs:
+  analyze:
+    name: Analyze (go)
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+    steps:
+      - name: Checkout envelope
+        uses: actions/checkout@v7
+        with:
+          path: envelope
+      - name: Checkout bee
+        uses: actions/checkout@v7
+        with:
+          repository: ethersphere/bee
+          ref: cli-embedding-poc
+          path: bee
+      - name: Setup Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: envelope/go.mod
+          cache-dependency-path: envelope/go.sum
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@v3
+        with:
+          languages: go
+          build-mode: manual
+          source-root: envelope
+      - name: Build
+        working-directory: envelope
+        run: make build
+      - name: Perform CodeQL Analysis
+        uses: github/codeql-action/analyze@v3
+        with:
+          category: "/language:go"

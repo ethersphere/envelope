@@ -1,0 +1,42 @@
+name: Docker
+
+# Builds the Docker image when something it depends on changes, so a broken
+# Dockerfile shows up before a release. The release workflow builds and keeps
+# the image; this one only checks that it builds and starts.
+on:
+  push:
+    branches: [main]
+    paths:
+      - Dockerfile
+      - .dockerignore
+      - go.mod
+      - go.sum
+      - .github/workflows/docker.yml
+  pull_request:
+    paths:
+      - Dockerfile
+      - .dockerignore
+      - go.mod
+      - go.sum
+      - .github/workflows/docker.yml
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  image:
+    name: Docker image
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout envelope
+        uses: actions/checkout@v7
+      - name: Build image
+        run: docker build --build-arg BEE_REF=cli-embedding-poc -t envelope:ci .
+      - name: Smoke test
+        run: |
+          docker run --rm envelope:ci envelope-info
+          docker run --rm envelope:ci printconfig 2>&1 | grep -x 'envelope-api-addr: :1733'

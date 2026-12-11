@@ -67,6 +67,51 @@ build: export CGO_ENABLED=0
 build:
 	$(GO) build -trimpath -ldflags "$(LDFLAGS)" ./...
 
+# Compile every package for each release platform, without writing binaries,
+# so a change that breaks one platform shows up before a release.
+.PHONY: build-cross
+build-cross: export CGO_ENABLED=0
+build-cross: export GOARM=7
+build-cross:
+	set -e; for p in $(RELEASE_PLATFORMS); do \
+		echo "build $$p"; GOOS=$${p%/*} GOARCH=$${p#*/} $(GO) build ./...; \
+	done
+
+# FUZZTIME is the time budget per fuzz target, FUZZMINIMIZETIME caps input
+# minimization once a crasher is found. Override on the command line, e.g.
+#   make fuzz FUZZTIME=1m FUZZPKG=./internal/envapi/...
+FUZZTIME ?= 10s
+FUZZMINIMIZETIME ?= 5s
+FUZZPKG ?= ./...
+FUZZFLAGS ?=
+
+# Run every fuzz target for FUZZTIME each. Go only fuzzes one target per
+# invocation, so enumerate the targets and run them sequentially. Failures are
+# collected and reported at the end instead of stopping the whole run.
+.PHONY: fuzz
+fuzz:
+	@set -u; \
+	failed=""; \
+	for pkg in $$($(GO) list $(FUZZPKG)); do \
+		targets=$$($(GO) test -list '^Fuzz' $$pkg 2>/dev/null | grep '^Fuzz' || true); \
+		for t in $$targets; do \
+			echo "==> fuzzing $$t ($$pkg) for $(FUZZTIME)"; \
+			$(GO) test $$pkg -run '^$$' -fuzz "^$$t$$" \
+				-fuzztime=$(FUZZTIME) -fuzzminimizetime=$(FUZZMINIMIZETIME) $(FUZZFLAGS) \
+				|| failed="$$failed $$pkg:$$t"; \
+		done; \
+	done; \
+	if [ -n "$$failed" ]; then \
+		echo "fuzz failures:$$failed"; \
+		exit 1; \
+	fi
+
+# Replay the seed corpus and the regression fixtures committed under
+# testdata/fuzz/ without generating new inputs.
+.PHONY: fuzz-regression
+fuzz-regression:
+	$(GO) test -run '^Fuzz' $(FUZZFLAGS) $(FUZZPKG)
+
 .PHONY: vet
 vet:
 	$(GO) vet ./...
