@@ -14,6 +14,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -240,6 +241,78 @@ func TestBeeUnavailableLogged(t *testing.T) {
 			t.Errorf("log %q does not contain %q", got, want)
 		}
 	}
+}
+
+// TestBeeBodyCutLogged checks that when bee ends a response before its body is
+// complete, the proxy's error goes to the envelope logger (not the standard
+// log) and the client sees the body cut short too.
+func TestBeeBodyCutLogged(t *testing.T) {
+	bee := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Length", "100")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("0123456789"))
+		w.(http.Flusher).Flush()
+		conn, _, err := w.(http.Hijacker).Hijack()
+		if err == nil {
+			conn.Close()
+		}
+	}))
+	defer bee.Close()
+	beeURL, _ := url.Parse(bee.URL)
+
+	var buf syncBuffer
+	logger := log.NewLogger("envelope-test", log.WithSink(&buf), log.WithVerbosity(log.VerbosityInfo))
+	env := httptest.NewServer((&Api{logger: logger, beeURL: beeURL}).newRouter())
+	defer env.Close()
+
+	// The client sees the response cut too: either no response at all (the
+	// envelope had not flushed anything yet) or a short body.
+	resp, err := httpGet(t, env.URL+"/bytes/x")
+	if err == nil {
+		b, rerr := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if rerr == nil || len(b) == 100 {
+			t.Fatalf("read %d bytes, err %v: want the body cut short", len(b), rerr)
+		}
+	}
+
+	want := []string{`"level"="error"`, `"msg"="bee api proxy"`, "read error during body copy"}
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		got := buf.String()
+		missing := ""
+		for _, w := range want {
+			if !strings.Contains(got, w) {
+				missing = w
+			}
+		}
+		if missing == "" {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("log %q does not contain %q", got, missing)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// syncBuffer is a bytes.Buffer safe for a logger writing from the server's
+// goroutines while the test reads it.
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
 }
 
 func TestBeeAPIURL(t *testing.T) {

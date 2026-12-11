@@ -58,7 +58,8 @@ func beeAPIURL(cfg *viper.Viper) (*url.URL, error) {
 // path, query, headers including Host, body) to the bee API and relays bee's
 // response — status, headers and body — back to the caller. Websocket upgrades
 // (e.g. /chunks/stream) are proxied as well. A failure to reach bee is logged
-// and answered with 502 Bad Gateway.
+// and answered with 502 Bad Gateway. Errors after bee's response has started
+// (bee cutting the body) go to the envelope logger, not the standard log.
 func newBeeProxy(target *url.URL, logger log.Logger) *httputil.ReverseProxy {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	// Forward the caller's Accept-Encoding as is. Otherwise the transport asks
@@ -67,6 +68,7 @@ func newBeeProxy(target *url.URL, logger log.Logger) *httputil.ReverseProxy {
 	transport.DisableCompression = true
 	return &httputil.ReverseProxy{
 		Transport: transport,
+		ErrorLog:  newErrorLog(logger, "bee api proxy"),
 		Rewrite: func(r *httputil.ProxyRequest) {
 			r.SetURL(target)
 			// Keep the caller's Host: bee routes <cid>.swarm.localhost sites by

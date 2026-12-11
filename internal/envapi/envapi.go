@@ -95,7 +95,7 @@ func start(ctx context.Context, b *node.Bee, cfg *viper.Viper) (string, error) {
 		Handler:           api.newRouter(),
 		ReadHeaderTimeout: readHeaderTimeout,
 		IdleTimeout:       idleTimeout,
-		ErrorLog:          stdlog.New(&serverErrorWriter{logger: logger}, "", 0),
+		ErrorLog:          newErrorLog(logger, "envelope api server"),
 	}
 
 	// Bind the server lifecycle to ctx: shut down when the node shuts down.
@@ -116,14 +116,22 @@ func start(ctx context.Context, b *node.Bee, cfg *viper.Viper) (string, error) {
 	return ln.Addr().String(), nil
 }
 
-// serverErrorWriter sends the HTTP server's own errors (bad TLS handshakes,
-// accept errors, panics in handlers) to the envelope logger. Bee writes these
-// to its log sink unconditionally, so they are logged as errors here too.
-type serverErrorWriter struct {
-	logger log.Logger
+// newErrorLog returns a standard library logger that sends each line to the
+// envelope logger as an error with the given message. It is used for the
+// errors net/http reports on its own: the HTTP server's (bad TLS handshakes,
+// accept errors, panics in handlers; bee writes these to its log sink
+// unconditionally, so they are errors here too) and the bee proxy's (a bee
+// response cut while its body is copied to the client).
+func newErrorLog(logger log.Logger, msg string) *stdlog.Logger {
+	return stdlog.New(&errorLogWriter{logger: logger, msg: msg}, "", 0)
 }
 
-func (w *serverErrorWriter) Write(p []byte) (int, error) {
-	w.logger.Error(nil, "envelope api server", "error", strings.TrimSpace(string(p)))
+type errorLogWriter struct {
+	logger log.Logger
+	msg    string
+}
+
+func (w *errorLogWriter) Write(p []byte) (int, error) {
+	w.logger.Error(nil, w.msg, "error", strings.TrimSpace(string(p)))
 	return len(p), nil
 }

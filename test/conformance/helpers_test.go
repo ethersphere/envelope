@@ -7,6 +7,7 @@
 package conformance_test
 
 import (
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -19,9 +20,29 @@ import (
 // envTarget names the environment variable holding the server under test.
 const envTarget = "BEE_API_URL"
 
-// requestTimeout bounds one request. Chunk retrieval on a node with peers can
-// take a while before it gives up on an unknown address.
-const requestTimeout = 90 * time.Second
+// envRequestTimeout names the environment variable that overrides
+// defaultRequestTimeout (a Go duration, e.g. 5m).
+const envRequestTimeout = "BEE_REQUEST_TIMEOUT"
+
+// defaultRequestTimeout bounds one request. On a node with peers, bee can
+// search the network for a missing address for more than 90 s before it
+// answers (seen on testnet, 2026-12-10).
+const defaultRequestTimeout = 3 * time.Minute
+
+// requestTimeout is the timeout in use; requestTimeoutErr is set when
+// BEE_REQUEST_TIMEOUT is not a valid positive duration (reported by target).
+var requestTimeout, requestTimeoutErr = parseRequestTimeout(os.Getenv(envRequestTimeout))
+
+func parseRequestTimeout(raw string) (time.Duration, error) {
+	if raw == "" {
+		return defaultRequestTimeout, nil
+	}
+	d, err := time.ParseDuration(raw)
+	if err != nil || d <= 0 {
+		return defaultRequestTimeout, fmt.Errorf("%s = %q: want a positive Go duration such as 5m", envRequestTimeout, raw)
+	}
+	return d, nil
+}
 
 // missingAddr is a valid chunk address that no one stores.
 const missingAddr = "0000000000000000000000000000000000000000000000000000000000000001"
@@ -47,6 +68,9 @@ func target(t *testing.T) *url.URL {
 	raw := os.Getenv(envTarget)
 	if raw == "" {
 		t.Skipf("%s not set: point it at bee or the envelope, e.g. http://127.0.0.1:1733", envTarget)
+	}
+	if requestTimeoutErr != nil {
+		t.Fatal(requestTimeoutErr)
 	}
 	u, err := url.Parse(strings.TrimRight(raw, "/"))
 	if err != nil || u.Scheme == "" || u.Host == "" {
