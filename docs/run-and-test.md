@@ -1,6 +1,6 @@
 # Envelope: how to run it and how to test it
 
-Checked against envelope `24ebc83` and bee `cli-embedding-poc` @ `7042c54e1`.
+Checked against envelope `main` (2026-12-11) and bee `cli-embedding-poc` @ `b672fb870`.
 
 ## What the envelope is
 
@@ -40,30 +40,33 @@ This compiles the envelope together with bee (from `../bee`) into one executable
 Check the result:
 
 ```sh
-./dist/envelope version         # bee's version + the bee commit inside, e.g. 2.8.4-rc2-7042c54e1
-./dist/envelope envelope-info   # "envelope: bee is embedded in-process as a Go module"
+./dist/envelope version         # bee's version + the bee commit inside, e.g. 2.8.4-rc3-b672fb870
+./dist/envelope envelope-info   # the envelope commit, then "bee: <version> (embedded in-process as a Go module)"
 ./dist/envelope --help          # bee's commands, plus envelope-info
 ./dist/envelope start --help    # bee's start flags, plus --envelope-api-addr
 cd ..
 ```
 
-If `envelope-info` prints that line, you're running the envelope, not plain bee.
+If `envelope-info` prints those two lines, you're running the envelope, not plain bee.
 
 ## 3. Unit tests and checks
 
 ```sh
 # envelope
 cd envelope
-GOWORK=off make test                       # or: go test -race ./...
+GOWORK=off make test                       # or: make test-race
 GOWORK=off make vet lint                   # lint: 0 issues expected
+GOWORK=off make build-cross                # compiles for every release platform
+GOWORK=off make test-conformance-node TARGET=envelope   # starts a node, runs the conformance suite
 
-# bee: the RPC service
+# bee: the RPC service and the hooks the envelope uses
 cd ../bee
 go test ./pkg/node/ -run TestRPCService
+go test ./cmd/bee/cmd/
 cd ..
 ```
 
-Known problem: `go test ./cmd/bee/cmd/...` doesn't compile on `cli-embedding-poc`. It was already broken before the `RPCService` commit: `export_test.go` redeclares names that `cmd.go` now exports.
+The conformance suite and how to run it with a postage batch (so uploads are tested too): [test/conformance/README.md](../test/conformance/README.md).
 
 What the envelope tests cover:
 
@@ -74,6 +77,9 @@ What the envelope tests cover:
 | `TestChunkWritePassthrough`, `TestChunksBeeUnavailable` | `POST /chunks` headers and body; 502 when bee's API is down |
 | `TestChunkGetDirect` | In-process `GET /chunks/{address}`: found, not found, no peers, bad address |
 | `TestChunkPostInProcess`, `TestChunkPostFallsBackToBee`, `TestChunkPostErrors`, `TestChunkPostGzip`, `TestChunkPostCrossOrigin` | In-process `POST /chunks`: CAC and SOC pushed with the caller's stamp and bee's 201 response; what goes to bee instead (with its whole body); bee's status and message per failure; gzip; cross-origin rejection and CORS headers |
+| `TestBeeUnavailableLogged`, `TestBeeClosedConnection` | 502 when bee's API is down; when a bee handler fails without answering, a 502 that says so, and how often the request reaches bee (at most twice for a GET, once for a POST) |
+| `TestOwnRoutesAccessLogged` | Requests the envelope serves itself are access-logged ("envelope api access"); proxied ones are left to bee's log |
+| `FuzzInProcessUpload`, `FuzzChunkAddress`, `FuzzOrigin` | Fuzz targets for the code that reads untrusted input; their seeds run with `make test`, `make fuzz` fuzzes them |
 | `TestParseVerbosity` and others | Logging levels |
 
 ## 4. Run one isolated node
@@ -141,18 +147,18 @@ EOF
 ```
 Expected: `101 Switching Protocols` on both ports. (`curl` prints nothing for this; use the script.)
 
-**T4: `GET /chunks` goes in-process, not over bee's HTTP API.** Bee logs every request its HTTP API receives (at debug level, saved by `tee` above):
+**T4: `GET /chunks` goes in-process, not over bee's HTTP API.** Bee logs every request its HTTP API receives as `"api access"`, and the envelope logs the ones it serves itself as `"envelope api access"` (both at debug level, saved by `tee` above):
 ```sh
 A=1111111111111111111111111111111111111111111111111111111111111111
 B=2222222222222222222222222222222222222222222222222222222222222222
 curl -s http://127.0.0.1:1733/chunks/$A            # through the envelope
 curl -s http://127.0.0.1:1633/chunks/$B            # straight to bee
-grep -o '"uri"="/chunks/[0-9a-f]*"' /tmp/envelope-test/out.log
+grep '"uri"="/chunks/' /tmp/envelope-test/out.log | grep -o '"msg"="[^"]*"\|"uri"="/chunks/[0-9a-f]\{4\}'
 ```
 
 Expected:
 - both requests return 503 "no usable peer" (no peers, so the chunk can't be fetched);
-- bee's access log lists only `/chunks/2222…`, which proves the envelope's request never went through bee's HTTP API.
+- `/chunks/1111…` appears only under `"envelope api access"`, `/chunks/2222…` only under bee's `"api access"`: the envelope's request never went through bee's HTTP API.
 
 **T5: other chunk routes are still proxied**
 ```sh
@@ -178,6 +184,6 @@ rm -rf /tmp/envelope-test
 
 ## What this doesn't cover yet
 
-- **Uploads and stamps:** these need a light or full node with a blockchain RPC endpoint and a postage batch.
+- **Uploads and stamps by hand:** these need a light or full node with a blockchain RPC endpoint and a postage batch. The conformance suite covers uploads without one (`GETH=… make test-conformance-node`, see its README).
 - **Retrieving a real chunk in-process:** this needs peers. The isolated node has none, so T4 shows the path, not a successful fetch.
-- **CI:** GitHub Actions (`.github/workflows/ci.yml`) runs `make build vet lint test test-race` on every pull request and on pushes to `main`. Because `go.mod` uses `replace => ../bee`, the workflow checks out ethersphere/bee `cli-embedding-poc` next to the envelope. CI doesn't start a node, so the manual tests above are still manual.
+- **CI:** GitHub Actions runs on every pull request and push to `main`. `ci.yml`: build, vet, lint, a compile for every release platform, unit tests with the race detector on Linux, unit tests on macOS and Windows, and the conformance suite against bee and the envelope on an isolated node with a test-only postage batch. `docker.yml` builds the image when its inputs change; `codeql.yml` scans the code. Because `go.mod` uses `replace => ../bee`, the workflows check out ethersphere/bee `cli-embedding-poc` next to the envelope. The manual tests above are still manual.
