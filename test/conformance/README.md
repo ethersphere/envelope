@@ -33,6 +33,18 @@ The CORS tests expect a node started without `--cors-allowed-origins`, as `make 
 - **Without `BEE_API_URL`:** every test skips. `make test` doesn't run the suite at all, because it's behind the `conformance` build tag.
 - **Vet and lint:** `make vet` and `make lint` include the suite, so CI catches compile errors in it.
 
+## Coverage of bee's API
+
+Which operations of bee's `openapi/Swarm.yaml` the suite sends requests to. Set `BEE_COVERAGE_FILE` and the suite appends every request it sends ("METHOD path") to that file. The `coverage` command then maps them onto the spec:
+
+```sh
+BEE_API_URL=http://127.0.0.1:1733 BEE_BATCH_ID=<batch> BEE_COVERAGE_FILE=/tmp/requests.txt make test-conformance
+go run ./test/conformance/coverage -requests /tmp/requests.txt                       # all operations
+go run ./test/conformance/coverage -requests /tmp/requests.txt -prefix /chunks,/soc   # only these routes
+```
+
+It reads the spec from `../bee/openapi/Swarm.yaml` by default (`-spec` to change it). An operation counts as covered when the suite reached it with any status, so covered means "requested", not "fully checked". Run it before moving an endpoint in-process: if the endpoint is uncovered, add tests first, passing against bee.
+
 ## Add tests
 
 - **One file per area,** e.g. `cors_test.go` or `range_test.go`, so people can work in parallel.
@@ -54,5 +66,7 @@ The CORS tests expect a node started without `--cors-allowed-origins`, as `make 
 | `errors_test.go` | status, content type and JSON body for invalid addresses, unknown routes and wrong methods; `GET /chunks` accepts a CID like a hex address |
 | `cors_test.go` | CORS headers for the server's own origin and none for another origin, on `GET /chunks` and proxied routes |
 | `data_test.go` | needs `BEE_BATCH_ID`: `/bytes` references equal bee's splitter (default redundancy) and downloads match; `GET /chunks` of an upload, with `Swarm-Cache: false` too; `/bzz` file reference, 308 trailing-slash redirects (relative `Location`, query kept, any `Host`), website index/error documents; Range (206, `Content-Range`, 416, multipart); ACT on `GET /chunks` and `/bytes` |
+| `head_test.go` | `HEAD /chunks` (404 for an address the node doesn't hold, 400 for invalid ones; with `BEE_BATCH_ID`, 200 for an upload's root chunk); with `BEE_BATCH_ID`: `HEAD /bytes` and `HEAD /bzz` headers without a body (`Content-Length`, `Content-Type`, `Accept-Ranges`, `Etag`, `Content-Disposition`), and the 308 on `/bzz/<ref>` |
+| `soc_test.go` | `/soc` errors (missing SOC, invalid owner, no batch, no `sig`; with `BEE_BATCH_ID`: signature of other data, short body); with `BEE_BATCH_ID`, a round trip: the reference is the SOC address, `GET /soc` returns the payload with `Swarm-Soc-Signature`, `Swarm-Only-Root-Chunk` returns the wrapped chunk, `GET /chunks` the SOC |
 | `stamped_chunk_test.go` | `POST /chunks` with a stamp the client signed (`Swarm-Postage-Stamp`, from `POST /envelope/{address}`): bee's answers to an unknown batch (also with a bad body), malformed stamps, a stamp for another chunk and a short body; with `BEE_BATCH_ID` and a node that can push (full, or with peers; skips otherwise), a direct upload: 201, `reference`, headers, and the chunk reads back |
 | `server_test.go` | `Content-Length` kept when the client doesn't accept gzip; a client that never finishes its headers is disconnected after about 3 s |

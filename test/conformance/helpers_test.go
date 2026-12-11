@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -113,6 +114,7 @@ func do(t *testing.T, base *url.URL, req request) response {
 	for k, v := range req.header {
 		r.Header.Set(k, v)
 	}
+	recordCoverage(t, method, r.URL.Path)
 	resp, err := client.Do(r)
 	if err != nil {
 		t.Fatalf("%s %s: %v", method, req.path, err)
@@ -141,4 +143,30 @@ func mustURL(t *testing.T, raw string) *url.URL {
 		t.Fatalf("parse %q: %v", raw, err)
 	}
 	return u
+}
+
+// envCoverage names the environment variable holding a file to which every
+// request the suite sends is appended as "METHOD path", for the coverage
+// report (test/conformance/coverage).
+const envCoverage = "BEE_COVERAGE_FILE"
+
+var coverageMu sync.Mutex
+
+// recordCoverage appends the request to the coverage file, if one is set.
+func recordCoverage(t *testing.T, method, path string) {
+	t.Helper()
+	file := os.Getenv(envCoverage)
+	if file == "" {
+		return
+	}
+	coverageMu.Lock()
+	defer coverageMu.Unlock()
+	f, err := os.OpenFile(file, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	if err != nil {
+		t.Fatalf("%s: %v", envCoverage, err)
+	}
+	defer f.Close()
+	if _, err := fmt.Fprintf(f, "%s %s\n", method, path); err != nil {
+		t.Fatalf("%s: %v", envCoverage, err)
+	}
 }
