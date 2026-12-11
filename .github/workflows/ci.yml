@@ -45,8 +45,10 @@ jobs:
       - name: Test with race detector
         run: make test-race
 
-  # Start an isolated node (no peers, no chain, no stamps) and run the
-  # conformance suite against bee's API and against the envelope API.
+  # Start an isolated node and run the conformance suite against bee's API and
+  # against the envelope API. The node has no peers; a geth dev chain and a
+  # generated postage snapshot give it a batch, so the upload tests run too
+  # (see test/conformance/run.sh).
   conformance:
     name: Conformance
     runs-on: ubuntu-latest
@@ -72,21 +74,33 @@ jobs:
           cache-dependency-path: envelope/go.sum
       - name: Build
         run: make binary
+      # The go-ethereum version bee uses, so the dev chain speaks what bee
+      # expects.
+      - name: Install geth
+        run: |
+          version=$(go list -m -f '{{.Version}}' github.com/ethereum/go-ethereum)
+          GOBIN=${{ runner.temp }}/bin go install "github.com/ethereum/go-ethereum/cmd/geth@$version"
       # The suite's expectations come from bee, so it must pass there.
       - name: Suite against bee
         run: make test-conformance-node TARGET=bee
         env:
+          GETH: ${{ runner.temp }}/bin/geth
           NODE_LOG: ${{ runner.temp }}/node-bee.log
+          GETH_LOG: ${{ runner.temp }}/geth-bee.log
       # Runs even when the bee run failed, so both results show.
       - name: Suite against the envelope
         if: ${{ !cancelled() }}
         run: make test-conformance-node TARGET=envelope
         env:
+          GETH: ${{ runner.temp }}/bin/geth
           NODE_LOG: ${{ runner.temp }}/node-envelope.log
+          GETH_LOG: ${{ runner.temp }}/geth-envelope.log
       - name: Upload node logs
         if: failure()
         uses: actions/upload-artifact@v7
         with:
           name: conformance-node-logs
-          path: ${{ runner.temp }}/node-*.log
+          path: |
+            ${{ runner.temp }}/node-*.log
+            ${{ runner.temp }}/geth-*.log
           if-no-files-found: ignore

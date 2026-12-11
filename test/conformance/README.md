@@ -18,16 +18,25 @@ make test-conformance-node TARGET=bee        # builds, starts a node, runs the s
 make test-conformance-node TARGET=envelope   # the same against the envelope
 ```
 
-CI runs both, and both must pass. Node logs are uploaded as an artifact when a run fails.
+CI runs both, with a postage batch (below), and both must pass. Node and chain logs are uploaded as an artifact when a run fails.
+
+- **With a postage batch:** set `GETH` to a geth binary and the node gets a batch, so the tests that upload run too:
+
+  ```sh
+  go install github.com/ethereum/go-ethereum/cmd/geth@$(go list -m -f '{{.Version}}' github.com/ethereum/go-ethereum)
+  GETH=$(go env GOPATH)/bin/geth make test-conformance-node TARGET=envelope
+  ```
+
+  The script starts a geth dev chain, deploys a stub contract that answers every call with zeros, and starts a light node on a made-up network (id 4020) that uses the stub as its token, postage and staking contract. The batch comes from a postage snapshot that [gensnap](gensnap/main.go) writes for the node's own key: the node owns it, and with a price of 0 it never expires. Nothing touches a real chain, funds or keys. It adds about 30 s, most of it waiting for the chain to pass the snapshot's last block. Use the geth version bee uses, as above.
 
 - **CORS:** the tests that use a listed origin need the node started with exactly one `--cors-allowed-origins` value and `BEE_CORS_ALLOWED_ORIGIN` set to it. `make test-conformance-node` does both, with `https://allowed.example` (change it with `CORS_ALLOWED_ORIGIN`). Without `BEE_CORS_ALLOWED_ORIGIN` those tests skip. The node must not list `*` or `https://other.example`.
 
-- **Data tests:** set `BEE_BATCH_ID` to a usable postage batch of the node to also run the tests that upload (`data_test.go`). Uploads are deferred, so a node without peers works. Without it they skip; CI doesn't set it.
+- **Data tests:** set `BEE_BATCH_ID` to a usable postage batch of the node to also run the tests that upload (`data_test.go`). Uploads are deferred, so a node without peers works. Without it they skip. `make test-conformance-node` sets it when `GETH` is set.
 
   ```sh
   BEE_API_URL=http://127.0.0.1:1733 BEE_BATCH_ID=<batch id> make test-conformance
   ```
-- **Direct uploads:** `TestStampedChunkUpload` pushes a chunk without a tag, which needs a full node or a node with peers; on a light node without peers it skips. The error cases of `stamped_chunk_test.go` need neither, and the unknown-batch ones need no batch, so CI runs them.
+- **Direct uploads:** `TestStampedChunkUpload` pushes a chunk without a tag, which needs a full node or a node with peers; on a light node without peers it skips, in CI too. The error cases of `stamped_chunk_test.go` need neither.
 - **Request timeout:** each request may take up to 3 minutes. On a node with peers, bee can search the network for a missing address for more than 90 s before it answers. Set `BEE_REQUEST_TIMEOUT` (a Go duration, e.g. `5m`) to change it.
 - **Comparing speed:** on a node with peers, run bee and the envelope one after the other and the second is faster: bee caches retrieved chunks and remembers recent "not found" answers. Swap the order before reading anything into timings.
 - **Without `BEE_API_URL`:** every test skips. `make test` doesn't run the suite at all, because it's behind the `conformance` build tag.

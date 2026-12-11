@@ -9,11 +9,22 @@
 #   test/conformance/run.sh bee        # the suite against bee's own API
 #   test/conformance/run.sh envelope   # the suite against the envelope API
 #
-# The node is ultra-light with no bootnode: no peers, no chain, no stamps. It
-# lists one CORS origin (CORS_ALLOWED_ORIGIN, default https://allowed.example),
-# which the CORS tests use through BEE_CORS_ALLOWED_ORIGIN. Its
-# ports differ from the defaults, so a node you already run is not disturbed.
-# Needs the binary from `make binary` (or ENVELOPE_BIN).
+# By default the node is ultra-light with no bootnode: no peers, no chain, no
+# stamps, so the tests that upload skip.
+#
+# With GETH set to a geth binary, the node also gets a postage batch, and the
+# tests that upload run too. The script starts a geth dev chain, deploys a
+# stub contract that answers every call with zeros (not paused, no stake, no
+# balance), and starts a light node on a made-up network that uses the stub as
+# its token, postage and staking contract. The batch comes from a postage
+# snapshot written by ./gensnap for this node's key, so the node owns it and
+# it never expires. Nothing leaves the machine: no real chain, funds or keys.
+#
+# The node lists one CORS origin (CORS_ALLOWED_ORIGIN, default
+# https://allowed.example), which the CORS tests use through
+# BEE_CORS_ALLOWED_ORIGIN. Its ports differ from the defaults, so a node you
+# already run is not disturbed. Needs the binary from `make binary` (or
+# ENVELOPE_BIN).
 set -euo pipefail
 
 target=${1:?usage: $0 bee|envelope}
@@ -24,10 +35,14 @@ p2p_addr=${P2P_ADDR:-127.0.0.1:21634}
 workdir=${WORKDIR:-$(mktemp -d)}
 cors_origin=${CORS_ALLOWED_ORIGIN:-https://allowed.example}
 log=${NODE_LOG:-$workdir/node.log}
+geth=${GETH:-}
+geth_addr=${GETH_ADDR:-127.0.0.1:21545}
+geth_log=${GETH_LOG:-$workdir/geth.log}
+password=conformance
 # Remove what the run leaves behind, but keep the log for inspection.
 cleanup() {
-	rm -rf "$workdir/data"
-	[ -n "${WORKDIR:-}" ] || [ "$(dirname "$log")" = "$workdir" ] || rmdir "$workdir" 2>/dev/null || true
+	rm -rf "$workdir/data" "$workdir/chain" "$workdir/snapshot.ndjson"
+	[ -n "${WORKDIR:-}" ] || rmdir "$workdir" 2>/dev/null || true
 }
 
 case $target in
@@ -44,22 +59,111 @@ esac
 	exit 2
 }
 
+node=
+chain=
+stop() {
+	# Either may have exited already, so neither kill nor wait may fail here.
+	[ -z "$node" ] || { kill "$node" 2>/dev/null || true; wait "$node" 2>/dev/null || true; }
+	[ -z "$chain" ] || { kill "$chain" 2>/dev/null || true; wait "$chain" 2>/dev/null || true; }
+	cleanup
+}
+trap stop EXIT
+
+# rpc METHOD PARAMS prints the response of a JSON-RPC call to the dev chain.
+rpc() {
+	curl -sf -X POST -H 'Content-Type: application/json' \
+		--data "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"$1\",\"params\":$2}" \
+		"http://$geth_addr" || true
+}
+
+# result prints the hex result of a response on stdin, or the first element
+# of an array result.
+result() {
+	grep -o '"result":\[\{0,1\}"0x[0-9a-fA-F]*"' | grep -o '0x[0-9a-fA-F]*' || true
+}
+
+# block prints the dev chain's block number in decimal.
+block() {
+	local hex
+	hex=$(rpc eth_blockNumber '[]' | result)
+	echo $((${hex:-0}))
+}
+
+# wait_for TRIES DESCRIPTION COMMAND... retries COMMAND once a second.
+wait_for() {
+	local tries=$1 what=$2
+	shift 2
+	for _ in $(seq 1 "$tries"); do
+		"$@" && return 0
+		sleep 1
+	done
+	echo "timed out waiting for $what" >&2
+	return 1
+}
+
+# Init code that deploys the stub: its runtime code, 0x6104006000f3, returns
+# 1024 zero bytes for any call, enough for every view bee calls at startup.
+stub_initcode=0x656104006000f36000526006601af3
+# The snapshot's last log is at start block + 21 (see ./gensnap); bee refuses
+# to start if its synced block is ahead of the chain.
+snapshot_block=22
+
+mode_flags=(--node-mode ultra-light)
+if [ -n "$geth" ]; then
+	"$geth" --dev --dev.period 1 --datadir "$workdir/chain" --ipcdisable \
+		--http --http.addr "${geth_addr%:*}" --http.port "${geth_addr##*:}" --http.api eth,net,web3 \
+		--port 0 --nodiscover >"$geth_log" 2>&1 &
+	chain=$!
+	echo "chain log: $geth_log"
+	chain_up() { [ -n "$(rpc eth_blockNumber '[]' | result)" ]; }
+	wait_for 30 "the dev chain" chain_up
+
+	from=$(rpc eth_accounts '[]' | result)
+	tx=$(rpc eth_sendTransaction "[{\"from\":\"$from\",\"data\":\"$stub_initcode\",\"gas\":\"0x30000\"}]" | result)
+	[ -n "$tx" ] || {
+		echo "could not deploy the stub contract" >&2
+		exit 1
+	}
+	stub_receipt() {
+		stub=$(rpc eth_getTransactionReceipt "[\"$tx\"]" | grep -o '"contractAddress":"0x[0-9a-fA-F]*"' | cut -d'"' -f4)
+		[ -n "$stub" ]
+	}
+	wait_for 30 "the stub contract" stub_receipt
+	echo "stub contract: $stub"
+
+	"$bin" init --data-dir "$workdir/data" --password "$password" >/dev/null
+	batch=$(go run ./test/conformance/gensnap -data-dir "$workdir/data" -password "$password" \
+		-contract "$stub" -start-block 1 -out "$workdir/snapshot.ndjson")
+	echo "batch: $batch"
+	export BEE_BATCH_ID=$batch
+	chain_at_snapshot() { [ "$(block)" -ge "$snapshot_block" ]; }
+	wait_for 60 "block $snapshot_block" chain_at_snapshot
+
+	mode_flags=(
+		--node-mode light --swap-enable=false
+		--mainnet=false --network-id 4020
+		--blockchain-rpc-endpoint "http://$geth_addr"
+		--bzz-token-address "$stub" --staking-address "$stub"
+		--postage-stamp-address "$stub" --postage-stamp-start-block 1
+		--postage-snapshot-file "$workdir/snapshot.ndjson"
+	)
+fi
+
 "$bin" start \
-	--data-dir "$workdir/data" --password conformance \
-	--node-mode ultra-light --bootnode "" \
+	--data-dir "$workdir/data" --password "$password" \
+	"${mode_flags[@]}" --bootnode "" \
 	--api-addr "$bee_addr" --p2p-addr "$p2p_addr" \
 	--envelope-api-addr "$env_addr" \
 	--cors-allowed-origins "$cors_origin" \
 	--verbosity debug >"$log" 2>&1 &
 node=$!
-trap 'kill $node 2>/dev/null; wait $node 2>/dev/null || true; cleanup' EXIT
 
 echo "node log: $log"
 for _ in $(seq 1 120); do
 	if curl -sf "http://$bee_addr/readiness" >/dev/null && curl -sf "http://$env_addr/health" >/dev/null; then
 		break
 	fi
-	if ! kill -0 $node 2>/dev/null; then
+	if ! kill -0 "$node" 2>/dev/null; then
 		echo "node exited before it was ready:" >&2
 		tail -n 50 "$log" >&2
 		exit 1
