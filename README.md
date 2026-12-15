@@ -17,7 +17,9 @@ Today the envelope:
   to `POST /chunks` and `POST /soc/{owner}/{id}` with either a stamp the
   client signed (`Swarm-Postage-Stamp`) or a batch ID
   (`Swarm-Postage-Batch-Id`), which the envelope stamps itself with the node's
-  stamping state (`node.Stamping`).
+  stamping state (`node.Stamping`); and the stamp reads `GET /stamps`,
+  `GET /stamps/{batch_id}` and `GET /stamps/{batch_id}/buckets`, from the same
+  state.
 
 ## Bee dependency
 

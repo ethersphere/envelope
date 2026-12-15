@@ -15,6 +15,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"testing"
+	"time"
 
 	"github.com/ethersphere/bee/v2/pkg/cac"
 	"github.com/ethersphere/bee/v2/pkg/crypto"
@@ -34,7 +35,9 @@ type testBatch struct {
 	immutable          bool
 	blockNumber        uint64 // block the batch was created in
 	onChain            bool   // whether the batch store has it
-	existsErr          error  // error from the batch store
+	existsErr          error  // error from the batch store's Exists
+	getErr             error  // error from the batch store's Get
+	value, price       int64  // the batch's normalized balance and the chain's price per chunk and block
 }
 
 // stampingEnv is a node's stamping state built from bee's own stamping code:
@@ -47,12 +50,21 @@ type stampingEnv struct {
 
 func newStampingEnv(t *testing.T, b testBatch) *stampingEnv {
 	t.Helper()
-	opts := []batchstoremock.Option{batchstoremock.WithChainState(&postage.ChainState{Block: 100})}
+	opts := []batchstoremock.Option{batchstoremock.WithChainState(&postage.ChainState{
+		Block:        100,
+		TotalAmount:  big.NewInt(0),
+		CurrentPrice: big.NewInt(b.price),
+	})}
+	if b.getErr != nil {
+		opts = append(opts, batchstoremock.WithGetErr(b.getErr, 0))
+	}
 	switch {
 	case b.existsErr != nil:
 		opts = append(opts, batchstoremock.WithExistsFunc(func([]byte) (bool, error) { return false, b.existsErr }))
 	case b.onChain:
-		opts = append(opts, batchstoremock.WithExistsFunc(func(id []byte) (bool, error) { return bytes.Equal(id, b.id), nil }))
+		opts = append(opts,
+			batchstoremock.WithBatch(&postage.Batch{ID: b.id, Value: big.NewInt(b.value), Depth: b.depth, BucketDepth: b.bucketDepth, Immutable: b.immutable}),
+			batchstoremock.WithExistsFunc(func(id []byte) (bool, error) { return bytes.Equal(id, b.id), nil }))
 	default:
 		opts = append(opts, batchstoremock.WithExistsFunc(func([]byte) (bool, error) { return false, nil }))
 	}
@@ -77,9 +89,17 @@ func newStampingEnv(t *testing.T, b testBatch) *stampingEnv {
 		t.Fatal(err)
 	}
 	return &stampingEnv{
-		stamping: &node.Stamping{Issuers: issuers, Stamps: store, Batches: batches, Signer: crypto.NewDefaultSigner(key)},
-		owner:    owner,
-		batch:    b,
+		stamping: &node.Stamping{
+			Issuers:      issuers,
+			Stamps:       store,
+			Batches:      batches,
+			Signer:       crypto.NewDefaultSigner(key),
+			ChainEnabled: true,
+			BlockTime:    5 * time.Second,
+			SyncStatus:   func() (bool, error) { return true, nil },
+		},
+		owner: owner,
+		batch: b,
 	}
 }
 

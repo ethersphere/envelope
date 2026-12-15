@@ -184,6 +184,25 @@ func (api *Api) newRouter() http.Handler {
 		})).ServeHTTP(w, r)
 	}))
 
+	// Stamp reads: the node's batches, one batch, and a batch's bucket
+	// counts, served from the node's stamping state (stamps.go). Other
+	// methods, HEAD and malformed batch IDs go to bee. Bee compresses these
+	// responses for clients that accept gzip; so does this.
+	for pattern, h := range map[string]http.HandlerFunc{
+		"GET /stamps":                    api.stampsHandler,
+		"GET /stamps/{batch_id}":         api.stampHandler,
+		"GET /stamps/{batch_id}/buckets": api.stampBucketsHandler,
+	} {
+		served := handlers.CompressHandler(own(h))
+		mux.Handle(pattern, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if !api.stampsServedInProcess(r) {
+				proxy.ServeHTTP(w, r)
+				return
+			}
+			served.ServeHTTP(w, r)
+		}))
+	}
+
 	// Everything the envelope doesn't serve itself goes to bee's API
 	// unchanged, so the envelope port exposes bee's whole API: method, path,
 	// query, headers and body are forwarded, and bee's status, headers and
