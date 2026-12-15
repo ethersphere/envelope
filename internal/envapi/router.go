@@ -152,6 +152,21 @@ func (api *Api) newRouter() http.Handler {
 		chunkGet.ServeHTTP(w, r)
 	}))
 
+	// Data read: GET and HEAD /bytes/{address} for a hex reference are joined
+	// in-process with bee's joiner over the node's RPC service (bytes.go).
+	// Bee gets the rest: ENS names and CIDs, malformed or empty references,
+	// ACT, and download headers it would refuse.
+	mux.Handle("GET /bytes/{address}", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		req, ok := api.inProcessBytesGet(r)
+		if !ok {
+			proxy.ServeHTTP(w, r)
+			return
+		}
+		own(func(w http.ResponseWriter, r *http.Request) {
+			api.bytesGetHandler(w, r, req)
+		}).ServeHTTP(w, r)
+	}))
+
 	// Chunk write: POST /chunks with a chunk and no tag is pushed in-process
 	// through the node's RPC service when it carries either a stamp the
 	// caller signed (Swarm-Postage-Stamp) or a batch ID (Swarm-Postage-Batch-Id),

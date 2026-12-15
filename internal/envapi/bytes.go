@@ -1,0 +1,215 @@
+// Copyright 2026 The Swarm Authors. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package envapi
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"strconv"
+	"time"
+
+	beeapi "github.com/ethersphere/bee/v2/pkg/api"
+	"github.com/ethersphere/bee/v2/pkg/file/joiner"
+	"github.com/ethersphere/bee/v2/pkg/file/redundancy"
+	"github.com/ethersphere/bee/v2/pkg/file/redundancy/getter"
+	"github.com/ethersphere/bee/v2/pkg/jsonhttp"
+	"github.com/ethersphere/bee/v2/pkg/log"
+	"github.com/ethersphere/bee/v2/pkg/node"
+	"github.com/ethersphere/bee/v2/pkg/storage"
+	"github.com/ethersphere/bee/v2/pkg/swarm"
+	"github.com/ethersphere/bee/v2/pkg/topology"
+	"github.com/ethersphere/langos"
+)
+
+// Read-ahead buffer sizes for downloads, as in bee's pkg/api: a small buffer
+// up to ten megabytes, a large one above, and at most 4 MiB on request.
+const (
+	smallFileBufferSize          = 8 * 32 * 1024
+	largeFileBufferSize          = 16 * 32 * 1024
+	largeBufferFilesizeThreshold = 10 * 1000000
+	maxLookaheadBufferSize       = 4 * 1024 * 1024
+)
+
+// proxiedBytesHeaders are request headers that make bee decrypt an ACT
+// reference before it joins the data. The envelope doesn't do ACT yet, so a
+// request carrying any of them goes to bee.
+var proxiedBytesHeaders = []string{
+	beeapi.SwarmActHeader,
+	beeapi.SwarmActTimestampHeader,
+	beeapi.SwarmActPublisherHeader,
+	beeapi.SwarmActHistoryAddressHeader,
+}
+
+// bytesDownload is a GET or HEAD /bytes/{address} request the envelope joins
+// itself, with its download headers parsed as bee parses them.
+type bytesDownload struct {
+	address   swarm.Address // 32 bytes, or 64 for an encrypted reference
+	cache     bool
+	rLevel    redundancy.Level
+	strategy  *getter.Strategy
+	fallback  *bool
+	timeout   *string
+	lookahead *int
+}
+
+// inProcessBytesGet reports whether a GET or HEAD /bytes/{address} request is
+// one the envelope serves itself, and returns it: a node to read from, a hex
+// reference of 32 or 64 bytes that isn't empty, no ACT headers, and download
+// headers that all parse. Bee gets everything else: ENS names and CIDs,
+// malformed or empty references, ACT, and headers bee would refuse, so it
+// gives its own answer to them.
+func (api *Api) inProcessBytesGet(r *http.Request) (bytesDownload, bool) {
+	if api.chunks == nil {
+		return bytesDownload{}, false
+	}
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		return bytesDownload{}, false
+	}
+	address, err := swarm.ParseHexAddress(r.PathValue("address"))
+	if err != nil {
+		return bytesDownload{}, false
+	}
+	if n := len(address.Bytes()); n != swarm.HashSize && n != 2*swarm.HashSize {
+		return bytesDownload{}, false
+	}
+	if swarm.NewAddress(address.Bytes()[:swarm.HashSize]).IsEmpty() {
+		return bytesDownload{}, false
+	}
+	for _, h := range proxiedBytesHeaders {
+		if _, ok := r.Header[h]; ok {
+			return bytesDownload{}, false
+		}
+	}
+
+	req := bytesDownload{address: address, cache: true, rLevel: redundancy.DefaultDownloadLevel}
+	ok := true
+	header := func(name string) (string, bool) {
+		if _, present := r.Header[name]; !present {
+			return "", false
+		}
+		return r.Header.Get(name), true
+	}
+	if v, present := header(beeapi.SwarmCacheHeader); present {
+		b, err := strconv.ParseBool(v)
+		ok = ok && err == nil
+		req.cache = b
+	}
+	if v, present := header(beeapi.SwarmRedundancyLevelHeader); present {
+		n, err := strconv.ParseUint(v, 10, 8)
+		l := redundancy.Level(n)
+		ok = ok && err == nil && l.Validate()
+		req.rLevel = l
+	}
+	if v, present := header(beeapi.SwarmRedundancyStrategyHeader); present {
+		n, err := strconv.ParseUint(v, 10, 8)
+		ok = ok && err == nil
+		s := getter.Strategy(n)
+		req.strategy = &s
+	}
+	if v, present := header(beeapi.SwarmRedundancyFallbackModeHeader); present {
+		b, err := strconv.ParseBool(v)
+		ok = ok && err == nil
+		req.fallback = &b
+	}
+	if v, present := header(beeapi.SwarmChunkRetrievalTimeoutHeader); present {
+		_, err := time.ParseDuration(v)
+		ok = ok && err == nil
+		req.timeout = &v
+	}
+	if v, present := header(beeapi.SwarmLookAheadBufferSizeHeader); present {
+		n, err := strconv.ParseInt(v, 10, 64)
+		ok = ok && err == nil && n >= 0 && n <= maxLookaheadBufferSize
+		size := int(n)
+		req.lookahead = &size
+	}
+	if !ok {
+		return bytesDownload{}, false
+	}
+	return req, true
+}
+
+// bytesGetHandler mirrors bee's GET and HEAD /bytes/{address}: it joins the
+// data with bee's joiner, reading the chunks through the node's RPC service
+// instead of bee's HTTP API, and answers with the same statuses, headers and
+// body, Range and conditional requests included.
+//
+// One difference: chunks recovered from erasure-coded parity are not put in
+// the node's cache, as the RPC service has no way to cache a chunk yet
+// (CacheChunk, step 2a of the Bee Diet migration). The response is the same.
+func (api *Api) bytesGetHandler(w http.ResponseWriter, r *http.Request, req bytesDownload) {
+	logger := api.logger
+	if logger == nil {
+		logger = log.Noop
+	}
+
+	ctx, err := getter.SetConfigInContext(r.Context(), req.strategy, req.fallback, req.timeout, logger)
+	if err != nil {
+		// inProcessBytesGet already parsed the timeout; kept as bee answers.
+		jsonhttp.BadRequest(w, "could not parse headers")
+		return
+	}
+
+	reader, size, err := joiner.New(ctx, rpcChunkGetter{rpc: api.chunks, noCache: !req.cache}, discardPutter{}, req.address, req.rLevel)
+	if err != nil {
+		switch {
+		case errors.Is(err, storage.ErrNotFound):
+			logger.Debug("bytes download: not found", "address", req.address, "error", err)
+			jsonhttp.NotFound(w, nil)
+		case errors.Is(err, topology.ErrNotFound):
+			logger.Debug("bytes download: no peers available", "address", req.address, "error", err)
+			jsonhttp.ServiceUnavailable(w, "content could not be retrieved because no usable peer was available")
+		default:
+			logger.Debug("bytes download: unexpected error", "address", req.address, "error", err)
+			jsonhttp.InternalServerError(w, "joiner failed")
+		}
+		return
+	}
+
+	w.Header().Set(beeapi.ContentTypeHeader, "application/octet-stream")
+	w.Header().Set(beeapi.ETagHeader, fmt.Sprintf("%q", req.address))
+	// Content-Length is left to http.ServeContent, as in bee: it knows how many
+	// bytes the response carries, and a 412 or 304 carries none.
+	w.Header().Add(beeapi.AccessControlExposeHeaders, beeapi.ContentDispositionHeader)
+
+	// http.ServeContent writes no body for HEAD; a response without a body has
+	// nothing to read ahead for.
+	if r.Method == http.MethodHead {
+		http.ServeContent(w, r, "", time.Now(), reader)
+		return
+	}
+
+	bufSize := smallFileBufferSize
+	if size > largeBufferFilesizeThreshold {
+		bufSize = largeFileBufferSize
+	}
+	if req.lookahead != nil {
+		bufSize = *req.lookahead
+	}
+	if bufSize > 0 {
+		http.ServeContent(w, r, "", time.Now(), langos.NewBufferedLangos(reader, bufSize))
+		return
+	}
+	http.ServeContent(w, r, "", time.Now(), reader)
+}
+
+// rpcChunkGetter reads chunks for the joiner through the node's RPC service:
+// from the local store or, if a chunk isn't there, from the network. With
+// noCache, chunks fetched from the network are not kept in the local cache.
+type rpcChunkGetter struct {
+	rpc     node.RPCService
+	noCache bool
+}
+
+func (g rpcChunkGetter) Get(ctx context.Context, addr swarm.Address) (swarm.Chunk, error) {
+	return g.rpc.RetrieveChunk(ctx, addr, g.noCache)
+}
+
+// discardPutter takes the chunks the joiner recovers from parity and drops
+// them. The joiner serves them from memory either way.
+type discardPutter struct{}
+
+func (discardPutter) Put(context.Context, swarm.Chunk) error { return nil }

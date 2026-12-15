@@ -6,6 +6,7 @@ require (
 	github.com/ethereum/go-ethereum v1.17.3
 	github.com/ethersphere/bee/v2 v2.0.0
 	github.com/ethersphere/go-storage-incentives-abi v0.9.5-rc1
+	github.com/ethersphere/langos v1.0.0
 	github.com/gorilla/handlers v1.4.2
 	github.com/spf13/cobra v1.8.1
 	github.com/spf13/pflag v1.0.10
@@ -40,7 +41,6 @@ require (
 	github.com/ethersphere/batch-archive v0.1.3 // indirect
 	github.com/ethersphere/go-price-oracle-abi v0.6.9 // indirect
 	github.com/ethersphere/go-sw3-abi v0.6.9 // indirect
-	github.com/ethersphere/langos v1.0.0 // indirect
 	github.com/felixge/fgprof v0.9.5 // indirect
 	github.com/filecoin-project/go-clock v0.1.0 // indirect
 	github.com/flynn/noise v1.1.0 // indirect

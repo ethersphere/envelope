@@ -18,7 +18,8 @@ Today the envelope:
   interfaces);
 - forwards every request it doesn't serve itself to bee's API unchanged, so its
   port exposes bee's whole API, except routes it serves in-process through
-  the node's RPC service: `GET /chunks/{address}`, and direct uploads (no tag)
+  the node's RPC service: `GET /chunks/{address}`, `GET` and `HEAD
+  /bytes/{address}` (joined with bee's joiner), and direct uploads (no tag)
   to `POST /chunks` and `POST /soc/{owner}/{id}` with either a stamp the
   client signed (`Swarm-Postage-Stamp`) or a batch ID
   (`Swarm-Postage-Batch-Id`), which the envelope stamps itself with the node's
