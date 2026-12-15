@@ -1,6 +1,6 @@
 # Envelope: how to run it and how to test it
 
-Checked against envelope `main` (2026-12-11) and bee `cli-embedding-poc` @ `b672fb870`.
+Checked against envelope `main` @ `bb9ad44` (2026-12-15) and bee `cli-embedding-poc` @ `9e83cc47e`.
 
 ## What the envelope is
 
@@ -15,10 +15,12 @@ Checked against envelope `main` (2026-12-11) and bee `cli-embedding-poc` @ `b672
   - `POST /soc/{owner}/{id}` as a direct upload (no tag, no pin, not deferred) with a caller's stamp or a batch ID and a validly signed SOC, the same way. Everything else, including every malformed request, still goes to bee;
   - `GET /stamps`, `GET /stamps/{batch_id}` and `GET /stamps/{batch_id}/buckets`, and the label update `PATCH /stamps/{batch_id}`, from `node.Stamping` (the node's issuers and batch store), with bee's 403 without a chain and 503 while the postage sync runs. A new label is saved in the issuers bee uses too, so both ports show it;
   - `GET /batches` and `GET /batches/{batch_id}`: every batch in the node's batch store, not only the node's own, with no chain or sync check, as in bee. On these routes and the ones above, other methods, `HEAD` and malformed batch IDs still go to bee;
-  - the batch writes `POST /stamps/{amount}/{depth}` (buy), `PATCH /stamps/topup/{batch_id}/{amount}` and `PATCH /stamps/dilute/{batch_id}/{depth}`, sent with bee's postage contract client (`postagecontract.New`, from `node.Stamping.Contract`) through the node's transaction service, so the node's key pays and nonces never collide with bee's own transactions. A bought batch goes into the node's issuers, where the uploads and the stamp reads find it. Gas headers (`Gas-Price`, `Gas-Limit`, `Fee-Priority`) and bee's 403/429/503 answers and error statuses are kept. Requests bee would refuse while reading the path or headers, and every request on a node without a chain, still go to bee;
+  - the batch writes `POST /stamps/{amount}/{depth}` (buy), `PATCH /stamps/topup/{batch_id}/{amount}` and `PATCH /stamps/dilute/{batch_id}/{depth}`, sent with bee's postage contract client (`postagecontract.New`, from `node.Stamping.Contract`) through the node's transaction service, so the node's key pays and nonces never collide with bee's own transactions. A bought batch goes into the node's issuers, where the uploads and the stamp reads find it. Gas headers (`Gas-Price`, `Gas-Limit`, `Fee-Priority`) and bee's 403/429/503 answers and error statuses are kept. The node has one lock for batch writes, shared by both ports (`node.Stamping.Contract.Writes`): while a buy, top up or dilute runs through either port, a second one through either answers 429, as on bee alone. Two at once could fail on chain, since each sends an ERC-20 `approve` that replaces the other's allowance. Requests bee would refuse while reading the path or headers, and every request on a node without a chain, still go to bee;
   - `POST /envelope/{address}` with a batch ID (`Swarm-Postage-Batch-Id`): signs a stamp for the address with the node's batch and key, from the same stamping state, and returns it (`issuer`, `index`, `timestamp`, `signature`, bee's 201) for the client to attach to an upload. Bee's 404/422/402/500 answers are kept. A request whose address or batch ID isn't 32 bytes of hex still goes to bee;
   - `GET /envelope/ping`. Other methods on that path go to bee.
-- **The node's stamping state, opened by the envelope.** Bee opens its stamper store and stamp issuers through the envelope (`internal/stamping`, passed to bee with `cmd.WithOpenStamping`) instead of itself. Same directory (`<data-dir>/stamperstore`) and format as bee's, so a data dir moves between the envelope and plain bee both ways. Bee's own upload routes, which the proxy still reaches (`/bytes`, `/bzz`, `/feeds`, tagged `/chunks` and `/soc`, `/chunks/stream`, stewardship, ACT), stamp with this same state. The node log says `"envelope opened the stamping state"` at start.
+
+  Bee serves each route at `/x` and at `/v1/x`; the envelope serves the routes above at both too, except `GET`/`HEAD /bytes/{address}`, whose `/v1` form still goes to bee. A `/v1` request the envelope leaves to bee reaches bee with its `/v1` path. Failures on these routes are logged at error level where bee logs them, under the `envelope` logger.
+- **The node's stamping state, opened by the envelope.** Bee opens its stamper store and stamp issuers through the envelope (`internal/stamping`, passed to bee with `cmd.WithOpenStamping`) instead of itself. Same directory (`<data-dir>/stamperstore`) and format as bee's, so a data dir moves between the envelope and plain bee both ways. Bee's own upload routes, which the proxy still reaches (`/bytes`, `/bzz`, `/feeds`, tagged `/chunks` and `/soc`, `/chunks/stream`, stewardship, ACT), stamp with this same state. The node log says `"envelope opened the stamping state"` at start. On shutdown, bee first stops the envelope's API (`cmd.WithPreNodeShutdown`), which waits up to 5 seconds for the requests it is serving, and only then saves and closes the stamping state, so no stamp is issued after the bucket counts are saved.
 - **One extra command,** `envelope-info`.
 
 The idea: clients move to the envelope port now, and endpoints then move from "forwarded to bee" to "served by the envelope" one at a time, without clients noticing.
@@ -68,8 +70,8 @@ GOWORK=off make test-conformance-node TARGET=envelope   # starts a node, runs th
 
 # bee: the RPC service and the hooks the envelope uses
 cd ../bee
-go test ./pkg/node/ -run TestRPCService
-go test ./cmd/bee/cmd/
+go test ./pkg/node/ -run 'TestRPCService|TestOpenStamping'
+go test ./cmd/bee/cmd/          # the hooks: post-start, pre-shutdown, the stamping opener
 cd ..
 ```
 
@@ -92,7 +94,10 @@ What the envelope tests cover:
 | `TestBatchesInProcess`, `TestBatchesErrors`, `TestStampLabelInProcess`, `TestStampLabelErrors` | In-process `/batches` and label update: every batch field as bee gives it, also with no chain or while syncing; an empty store, an unknown batch, batch store errors; the label shows in `GET /stamps/{batch_id}` and is saved at once; bee's answers to bad bodies, blank labels, unknown batches, no chain and syncing, in bee's order |
 | `TestBeeUnavailableLogged`, `TestBeeClosedConnection` | 502 when bee's API is down; when a bee handler fails without answering, a 502 that says so, and how often the request reaches bee (at most twice for a GET, once for a POST) |
 | `TestOwnRoutesAccessLogged` | Requests the envelope serves itself are access-logged ("envelope api access"); proxied ones are left to bee's log |
-| `TestBatchWritesInProcess`, `TestBatchWriteErrors`, `TestBatchWritesUnavailable`, `TestBatchWritesFallBackToBee`, `TestBatchCreateAddsIssuer` | In-process batch writes: the contract gets the path, `Immutable`, label and gas headers; bee's status for each contract error, 504 with the transaction hash on a receipt timeout; no chain, a write already running (429), sync running or failed, in bee's order; what goes to bee; a buy through bee's real contract client on a mock transaction service puts the batch in the node's issuers |
+| `TestOperatorErrorLogs` | Failures on the envelope's own routes (uploads, stamp signing, stamp reads, postage sync, label update) are logged at error level, as bee does |
+| `TestV1RoutesInProcess` | Each route the envelope serves is served under `/v1` too; a `/v1` request it leaves to bee keeps its path |
+| `TestStopWaitsForRequests`, `TestStopBeforeStart` | `Server.Stop`, bee's pre-shutdown hook, waits for a request in flight before it returns; it does nothing before start |
+| `TestBatchWritesInProcess`, `TestBatchWriteErrors`, `TestBatchWritesUnavailable`, `TestBatchWritesFallBackToBee`, `TestBatchCreateAddsIssuer` | In-process batch writes: the contract gets the path, `Immutable`, label and gas headers; bee's status for each contract error, 504 with the transaction hash on a receipt timeout; no chain, a write already running (429), sync running or failed, in bee's order; what goes to bee; a buy through bee's real contract client on a mock transaction service puts the batch in the node's issuers; `TestBatchWritesShareNodeLock`: a write running on bee's side gives 429 on the envelope's |
 | `TestOpenPrivateDir`, `TestOpenSameStateAsBee`, `TestOpenRecoversAfterCrash` (`internal/stamping`) | The envelope's stamping state: a private directory; bee reads what the envelope wrote and the other way round (going back to plain bee); after a crash the stamp issuers get their bucket counts back from the stamps in the store |
 | `FuzzInProcessUpload`, `FuzzInProcessSOCUpload`, `FuzzInProcessStampSign`, `FuzzStampsServedInProcess`, `FuzzBatchWriteParse`, `FuzzChunkAddress`, `FuzzOrigin` | Fuzz targets for the code that reads untrusted input; their seeds run with `make test`, `make fuzz` fuzzes them |
 | `TestParseVerbosity` and others | Logging levels |
@@ -248,17 +253,18 @@ Ctrl-C in the first terminal stops the node and the chain and removes their data
 
 This is the only test with a real network: a direct upload pushed to peers, and transactions on Sepolia. **It spends testnet funds (sETH for gas, sBZZ for batches); agree on it with the team first.** Run only this node.
 
-1. **Start a light node with the envelope** on its own data dir. `SEPOLIA_RPC` is a Sepolia RPC URL (keep keys out of shared docs and scripts). Swap is off, so no chequebook needs funding; the node only needs gas and BZZ for batches.
+1. **Start a node with the envelope.** `SEPOLIA_RPC` is a Sepolia RPC URL (keep keys out of shared docs and scripts). The run that passed (2026-12-15, envelope `097db67`) used an existing full node with swap on, already funded and with its chequebook, so steps 2 and 3 were quick:
    ```sh
    cd envelope
    ./dist/envelope start \
-     --data-dir ~/.bee/envelope-testnet --password <password> \
+     --data-dir ~/.bee/testnet --password <password> \
      --mainnet=false --network-id 10 --bootnode /dnsaddr/sepolia.testnet.ethswarm.org \
      --blockchain-rpc-endpoint "$SEPOLIA_RPC" \
-     --node-mode light --swap-enable=false \
+     --node-mode full \
      --api-addr 127.0.0.1:1633 --p2p-addr :1634 --envelope-api-addr 127.0.0.1:1733 \
      --verbosity debug 2>&1 | tee /tmp/envelope-testnet.log
    ```
+   A new node is the same with its own `--data-dir`. A full node with swap on deploys a chequebook at its first start, which needs sETH first. With `--node-mode light --swap-enable=false` there is no chequebook and the node only needs gas and BZZ for batches; that variant has not been tried.
 2. **Fund it.** Its address:
    ```sh
    curl -s http://127.0.0.1:1633/addresses | python3 -c 'import sys,json; print(json.load(sys.stdin)["ethereum"])'
@@ -273,7 +279,7 @@ This is the only test with a real network: a direct upload pushed to peers, and 
    ```
    A batch is usable 10 blocks after the buy (about 2 minutes on Sepolia), so the run takes a few minutes. With peers, it also uploads a chunk with the new batch through the envelope (stamped in the envelope, pushed to the network), reads it back, and checks that the batch's buckets count it on both ports.
 5. **To reuse a batch** instead of buying one: `BATCH=<id> scripts/stamping-check.sh` (add `TOPUP`/`DILUTE` as needed; dilute only works for batches this node bought).
-6. **Stop** with Ctrl-C. The batch stays on chain until its balance runs out; keep `~/.bee/envelope-testnet` to reuse it.
+6. **Stop** with Ctrl-C. The batch stays on chain until its balance runs out; keep the data dir to reuse it.
 
 ## What this doesn't cover yet
 
