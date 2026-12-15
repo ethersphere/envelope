@@ -505,6 +505,10 @@ func chunkUploadError(err error) (int, string) {
 	case errors.Is(err, storage.ErrNotFound), errors.Is(err, postage.ErrChainDisabled):
 		// bee looks up the stamp's batch before anything else.
 		return http.StatusBadRequest, "invalid batch id"
+	case errors.Is(err, postage.ErrNotUsable):
+		// A batch too new for the network to know, or expired: bee's answer
+		// for a batch it won't stamp with.
+		return http.StatusUnprocessableEntity, msgBatchNotUsable
 	case errors.Is(err, postage.ErrOwnerMismatch):
 		return http.StatusBadRequest, "stamp signature is invalid"
 	case errors.Is(err, postage.ErrBucketMismatch), errors.Is(err, postage.ErrInvalidIndex):

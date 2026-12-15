@@ -15,8 +15,14 @@ import (
 	"github.com/ethersphere/bee/v2/pkg/swarm"
 )
 
-// msgChunkWriteError is bee's message when it can't write an uploaded chunk.
-const msgChunkWriteError = "chunk write error"
+const (
+	// msgChunkWriteError is bee's message when it can't write an uploaded
+	// chunk.
+	msgChunkWriteError = "chunk write error"
+	// msgBatchNotUsable is bee's message for a batch it won't stamp with:
+	// unknown to its issuers, too new or expired.
+	msgBatchNotUsable = "batch not usable yet or does not exist"
+)
 
 var (
 	// errBatchUnusable is returned for a batch the node has an issuer for but
@@ -80,7 +86,7 @@ func newStamper(st *node.Stamping, batchID []byte) (postage.Stamper, func() erro
 func stamperError(err error) (status int, msg string, ok bool) {
 	switch {
 	case errors.Is(err, errBatchUnusable), errors.Is(err, postage.ErrNotUsable):
-		return http.StatusUnprocessableEntity, "batch not usable yet or does not exist", true
+		return http.StatusUnprocessableEntity, msgBatchNotUsable, true
 	case errors.Is(err, postage.ErrNotFound):
 		return http.StatusNotFound, "batch with id not found", true
 	}

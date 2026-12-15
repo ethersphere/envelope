@@ -150,6 +150,11 @@ func socUploadError(err error) (int, string) {
 		// bee looks up the stamp's batch before anything else.
 		return http.StatusBadRequest, "invalid batch id"
 	}
+	if errors.Is(err, postage.ErrNotUsable) {
+		// A batch too new for the network to know, or expired: bee's answer
+		// for a batch it won't stamp with.
+		return http.StatusUnprocessableEntity, msgBatchNotUsable
+	}
 	// bee fails the write of a chunk whose stamp it can't use.
 	return http.StatusBadRequest, msgChunkWriteError
 }

@@ -209,6 +209,7 @@ func TestChunkPostErrors(t *testing.T) {
 	}{
 		{"unknown batch", ch.Data(), invalid(fmt.Errorf("get batch: %w", storage.ErrNotFound)), http.StatusBadRequest, "invalid batch id"},
 		{"no chain", ch.Data(), invalid(fmt.Errorf("get batch: %w", postage.ErrChainDisabled)), http.StatusBadRequest, "invalid batch id"},
+		{"batch not usable", ch.Data(), invalid(fmt.Errorf("batch too new: %w", postage.ErrNotUsable)), http.StatusUnprocessableEntity, "batch not usable yet or does not exist"},
 		{"wrong signer", ch.Data(), invalid(postage.ErrOwnerMismatch), http.StatusBadRequest, "stamp signature is invalid"},
 		{"wrong bucket", ch.Data(), invalid(postage.ErrBucketMismatch), http.StatusBadRequest, "stamp is invalid"},
 		{"signer not recoverable", ch.Data(), invalid(io.ErrUnexpectedEOF), http.StatusInternalServerError, "chunk write error"},
