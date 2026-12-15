@@ -150,13 +150,14 @@ func (api *Api) newRouter() http.Handler {
 		chunkGet.ServeHTTP(w, r)
 	}))
 
-	// Chunk write: POST /chunks with a chunk and a stamp the caller signed
-	// (Swarm-Postage-Stamp), and no tag, is pushed in-process through the
-	// node's RPC service. Bee gets everything else: uploads the node stamps
-	// itself (batch ID), tagged (deferred) uploads, malformed stamps, and
-	// bodies that are not a chunk, so bee gives its own answer to them. Bee
-	// compresses the responses of POST routes for clients that accept gzip;
-	// so does this.
+	// Chunk write: POST /chunks with a chunk and no tag is pushed in-process
+	// through the node's RPC service when it carries either a stamp the
+	// caller signed (Swarm-Postage-Stamp) or a batch ID (Swarm-Postage-Batch-Id),
+	// which the envelope stamps itself with the node's stamping state. Bee gets
+	// everything else: tagged (deferred) uploads, both headers at once,
+	// malformed stamps or batch IDs, and bodies that are not a chunk, so bee
+	// gives its own answer to them. Bee compresses the responses of POST
+	// routes for clients that accept gzip; so does this.
 	mux.Handle("POST /chunks", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		up, ok := api.inProcessUpload(r)
 		if !ok {
@@ -241,32 +242,46 @@ func (api *Api) chunkGetHandler(w http.ResponseWriter, r *http.Request) {
 	_, _ = io.Copy(w, bytes.NewReader(chunk.Data()))
 }
 
-// chunkUpload is a POST /chunks request the envelope pushes itself.
+// chunkUpload is a POST /chunks request the envelope pushes itself. It has
+// either a stamp the caller signed or a batch ID to stamp the chunk with.
 type chunkUpload struct {
-	addr        swarm.Address
-	data, stamp []byte
+	addr                 swarm.Address
+	data, stamp, batchID []byte
 }
 
 // inProcessUpload reports whether a POST /chunks request is one the envelope
-// pushes itself, and returns it: a node to push with, a valid serialized
-// stamp in Swarm-Postage-Stamp, neither Swarm-Postage-Batch-Id nor Swarm-Tag,
-// and a body that is a chunk. It reads the body; when it returns false, the
-// request still carries the whole body, for bee.
+// pushes itself, and returns it: a node to push with, no Swarm-Tag, a body
+// that is a chunk, and exactly one of a valid serialized stamp in
+// Swarm-Postage-Stamp or a batch ID in Swarm-Postage-Batch-Id (the latter
+// only when the node's stamping state is available). It reads the body; when
+// it returns false, the request still carries the whole body, for bee.
 func (api *Api) inProcessUpload(r *http.Request) (chunkUpload, bool) {
 	if api.chunks == nil {
-		return chunkUpload{}, false
-	}
-	if _, ok := r.Header[beeapi.SwarmPostageBatchIdHeader]; ok {
 		return chunkUpload{}, false
 	}
 	if _, ok := r.Header[beeapi.SwarmTagHeader]; ok {
 		return chunkUpload{}, false
 	}
-	stamp, err := hex.DecodeString(r.Header.Get(beeapi.SwarmPostageStampHeader))
-	if err != nil || len(stamp) == 0 {
-		return chunkUpload{}, false
-	}
-	if err := new(postage.Stamp).UnmarshalBinary(stamp); err != nil {
+	_, hasBatch := r.Header[beeapi.SwarmPostageBatchIdHeader]
+	_, hasStamp := r.Header[beeapi.SwarmPostageStampHeader]
+	var up chunkUpload
+	switch {
+	case hasStamp && !hasBatch:
+		stamp, err := hex.DecodeString(r.Header.Get(beeapi.SwarmPostageStampHeader))
+		if err != nil || len(stamp) == 0 {
+			return chunkUpload{}, false
+		}
+		if err := new(postage.Stamp).UnmarshalBinary(stamp); err != nil {
+			return chunkUpload{}, false
+		}
+		up.stamp = stamp
+	case hasBatch && !hasStamp && api.stamping != nil:
+		batchID, err := hex.DecodeString(r.Header.Get(beeapi.SwarmPostageBatchIdHeader))
+		if err != nil || len(batchID) == 0 {
+			return chunkUpload{}, false
+		}
+		up.batchID = batchID
+	default:
 		return chunkUpload{}, false
 	}
 	if r.ContentLength > swarm.SocMaxChunkSize {
@@ -286,17 +301,29 @@ func (api *Api) inProcessUpload(r *http.Request) (chunkUpload, bool) {
 	if err != nil {
 		return chunkUpload{}, false
 	}
-	return chunkUpload{addr: addr, data: data, stamp: stamp}, true
+	up.addr, up.data = addr, data
+	return up, true
 }
 
-// chunkPostHandler mirrors bee's POST /chunks for a chunk the caller has
-// stamped, but pushes it through the node's RPC service instead of bee's
-// HTTP API: same statuses, messages and response.
+// chunkPostHandler mirrors bee's POST /chunks for a chunk with a caller's
+// stamp or a batch ID, but stamps it in the envelope (for a batch ID) and
+// pushes it through the node's RPC service instead of bee's HTTP API: same
+// statuses, messages and response.
 //
-// One difference is deliberate: the stamp's bucket and index are checked
-// before the push (as the Chunk RPC SWIP requires), so a stamp the network
-// would reject gets 400 here instead of a failed push.
+// One difference is deliberate: a caller's stamp has its bucket and index
+// checked before the push (as the Chunk RPC SWIP requires), so a stamp the
+// network would reject gets 400 here instead of a failed push.
 func (api *Api) chunkPostHandler(w http.ResponseWriter, r *http.Request, up chunkUpload) {
+	if up.batchID != nil {
+		stamp, err := stampChunk(api.stamping, up.batchID, up.addr, up.data)
+		if err != nil {
+			status, msg := stampError(err)
+			api.log().Debug("chunk stamping failed", "chunk_address", up.addr, "batch_id", hex.EncodeToString(up.batchID), "error", err)
+			jsonhttp.Respond(w, status, msg)
+			return
+		}
+		up.stamp = stamp
+	}
 	receipt, err := api.chunks.UploadChunk(r.Context(), up.addr, up.data, up.stamp)
 	if err != nil {
 		status, msg := chunkUploadError(err)

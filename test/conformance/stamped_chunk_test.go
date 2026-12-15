@@ -150,3 +150,82 @@ func TestStampedChunkUploadErrors(t *testing.T) {
 		})
 	}
 }
+
+// TestBatchChunkUpload checks POST /chunks with a batch ID and no tag: the
+// node stamps the chunk with its own batch and pushes it directly. The node
+// must be able to push (see canPush) and own BEE_BATCH_ID.
+func TestBatchChunkUpload(t *testing.T) {
+	t.Parallel()
+	base := target(t)
+	b := batch(t)
+	canPush(t, base.String())
+
+	ch, err := cac.New([]byte("conformance batch chunk " + t.Name() + " " + base.Host))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The second upload is the same chunk again: bee reuses its stamp index.
+	for range 2 {
+		resp := do(t, base, request{
+			method: http.MethodPost,
+			path:   "/chunks",
+			header: map[string]string{"Swarm-Postage-Batch-Id": b, "Content-Type": "application/octet-stream"},
+			body:   string(ch.Data()),
+		})
+		if resp.status != http.StatusCreated {
+			t.Fatalf("POST /chunks: status %d, body %s", resp.status, resp.body)
+		}
+		var r struct {
+			Reference string `json:"reference"`
+		}
+		if err := json.Unmarshal([]byte(resp.body), &r); err != nil || r.Reference != ch.Address().String() {
+			t.Fatalf("POST /chunks: body %s, want reference %s", resp.body, ch.Address())
+		}
+		wantHeader(t, resp, "Content-Type", "application/json; charset=utf-8")
+		wantHeader(t, resp, "Access-Control-Expose-Headers", "Swarm-Tag")
+		wantHeader(t, resp, "Swarm-Tag", "")
+	}
+
+	got := do(t, base, request{path: "/chunks/" + ch.Address().String()})
+	if got.status != http.StatusOK || got.body != string(ch.Data()) {
+		t.Fatalf("GET /chunks: status %d, %d bytes; want 200 and the uploaded chunk", got.status, len(got.body))
+	}
+}
+
+// TestBatchChunkUploadErrors checks the answers to batch-ID uploads that fail
+// before anything is stamped or pushed. They need no peers and no batch.
+func TestBatchChunkUploadErrors(t *testing.T) {
+	t.Parallel()
+	base := target(t)
+	ch, _ := cac.New([]byte("conformance batch chunk errors"))
+
+	tests := []struct {
+		name        string
+		batch       string
+		wantStatus  int
+		wantMessage string
+	}{
+		{"unknown batch", strings.Repeat("ab", 32), http.StatusNotFound, "batch with id not found"},
+		{"short batch id", "abcd", http.StatusNotFound, "batch with id not found"},
+		{"batch id not hex", "zz", http.StatusBadRequest, "invalid header params"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			resp := do(t, base, request{
+				method: http.MethodPost,
+				path:   "/chunks",
+				header: map[string]string{"Swarm-Postage-Batch-Id": tc.batch, "Content-Type": "application/octet-stream"},
+				body:   string(ch.Data()),
+			})
+			var e apiError
+			if err := json.Unmarshal([]byte(resp.body), &e); err != nil {
+				t.Fatalf("status %d, body %q: %v", resp.status, resp.body, err)
+			}
+			if resp.status != tc.wantStatus || e.Code != tc.wantStatus || e.Message != tc.wantMessage {
+				t.Fatalf("got %d %s, want %d %q", resp.status, resp.body, tc.wantStatus, tc.wantMessage)
+			}
+			wantHeader(t, resp, "Content-Type", "application/json; charset=utf-8")
+		})
+	}
+}

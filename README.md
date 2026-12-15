@@ -14,7 +14,9 @@ Today the envelope:
 - forwards every request it doesn't serve itself to bee's API unchanged, so its
   port exposes bee's whole API, except two routes it serves in-process
   through the node's RPC service: `GET /chunks/{address}`, and `POST /chunks`
-  with a stamp the client signed (`Swarm-Postage-Stamp`, no tag).
+  without a tag, with either a stamp the client signed (`Swarm-Postage-Stamp`)
+  or a batch ID (`Swarm-Postage-Batch-Id`), which the envelope stamps itself
+  with the node's stamping state (`node.Stamping`).
 
 ## Bee dependency
 

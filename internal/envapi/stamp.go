@@ -1,0 +1,91 @@
+// Copyright 2026 The Swarm Authors. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package envapi
+
+import (
+	"errors"
+	"fmt"
+	"net/http"
+
+	"github.com/ethersphere/bee/v2/pkg/node"
+	"github.com/ethersphere/bee/v2/pkg/postage"
+	"github.com/ethersphere/bee/v2/pkg/storage"
+	"github.com/ethersphere/bee/v2/pkg/swarm"
+)
+
+var (
+	// errBatchUnusable is returned for a batch the node has an issuer for but
+	// that isn't on chain, or not long enough to be used.
+	errBatchUnusable = errors.New("batch not usable")
+	// errStamperSetup is returned when the batch can't be looked up.
+	errStamperSetup = errors.New("stamper setup")
+)
+
+// stampChunk stamps a chunk with one of the node's batches, as bee does for
+// an upload with Swarm-Postage-Batch-Id, and returns the serialized stamp.
+//
+// It uses the node's own stamping state (node.Stamping), the same issuers
+// and stamp store that bee's upload paths use, so the bucket counters are
+// never kept twice. A chunk stamped again with the same batch keeps its index.
+func stampChunk(st *node.Stamping, batchID []byte, addr swarm.Address, data []byte) ([]byte, error) {
+	stamper, save, err := newStamper(st, batchID)
+	if err != nil {
+		return nil, err
+	}
+	// save marks the issuer dirty, so its counters are persisted. Bee calls it
+	// when the upload session ends, whether or not the chunk was stamped.
+	defer func() { _ = save() }()
+
+	idAddr, err := storage.IdentityAddress(swarm.NewChunk(addr, data))
+	if err != nil {
+		return nil, fmt.Errorf("identity address: %w", err)
+	}
+	stamp, err := stamper.Stamp(addr, idAddr)
+	if err != nil {
+		return nil, fmt.Errorf("stamp: %w", err)
+	}
+	b, err := stamp.MarshalBinary()
+	if err != nil {
+		return nil, fmt.Errorf("marshal stamp: %w", err)
+	}
+	return b, nil
+}
+
+// newStamper returns a stamper for batchID and the function that marks its
+// issuer dirty. It follows bee's getStamper (pkg/api): the batch must be on
+// chain, have an issuer on this node, and be usable.
+func newStamper(st *node.Stamping, batchID []byte) (postage.Stamper, func() error, error) {
+	exists, err := st.Batches.Exists(batchID)
+	if err != nil {
+		return nil, nil, fmt.Errorf("%w: batch exists: %w", errStamperSetup, err)
+	}
+	issuer, save, err := st.Issuers.GetStampIssuer(batchID)
+	if err != nil {
+		return nil, nil, fmt.Errorf("stamp issuer: %w", err)
+	}
+	if !exists || !st.Issuers.IssuerUsable(issuer) {
+		return nil, nil, errBatchUnusable
+	}
+	return postage.NewStamper(st.Stamps, issuer, st.Signer), save, nil
+}
+
+// stampError maps a stampChunk error to the status and message bee's
+// POST /chunks gives when it stamps the chunk itself.
+func stampError(err error) (int, string) {
+	switch {
+	case errors.Is(err, errBatchUnusable), errors.Is(err, postage.ErrNotUsable):
+		return http.StatusUnprocessableEntity, "batch not usable yet or does not exist"
+	case errors.Is(err, postage.ErrNotFound):
+		return http.StatusNotFound, "batch with id not found"
+	case errors.Is(err, postage.ErrBucketFull):
+		return http.StatusPaymentRequired, "batch is overissued"
+	case errors.Is(err, postage.ErrInvalidBatchSignature):
+		return http.StatusBadRequest, "stamp signature is invalid"
+	case errors.Is(err, errStamperSetup):
+		return http.StatusBadRequest, "get putter failed"
+	default:
+		return http.StatusInternalServerError, "chunk write error"
+	}
+}
