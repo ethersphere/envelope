@@ -8,6 +8,10 @@
 #
 #   test/conformance/run.sh bee        # the suite against bee's own API
 #   test/conformance/run.sh envelope   # the suite against the envelope API
+#   HOLD=1 test/conformance/run.sh envelope
+#                                      # start the same node, print its
+#                                      # endpoints, and keep it up for manual
+#                                      # tests until Ctrl-C (make dev-node)
 #
 # By default the node is ultra-light with no bootnode: no peers, no chain, no
 # stamps, so the tests that upload skip.
@@ -186,6 +190,22 @@ curl -sf "http://$env_addr/health" >/dev/null || {
 	tail -n 50 "$log" >&2
 	exit 1
 }
+
+if [ -n "${HOLD:-}" ]; then
+	echo
+	echo "node is up; Ctrl-C stops it and removes its data"
+	echo "  bee api:      http://$bee_addr"
+	echo "  envelope api: http://$env_addr"
+	echo "  node log:     $log"
+	if [ -n "$geth" ]; then
+		echo "  dev chain:    http://$geth_addr (log: $geth_log)"
+		echo "  bzz token:    $token"
+		echo "  postage:      $postage"
+		echo "  upload batch: $batch (snapshot only, not on the contract)"
+	fi
+	wait "$node"
+	exit 0
+fi
 
 echo "running the conformance suite against $target ($url)"
 BEE_API_URL=$url BEE_CORS_ALLOWED_ORIGIN=$cors_origin make test-conformance

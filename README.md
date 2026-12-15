@@ -98,6 +98,7 @@ make lint         # golangci-lint, see .golangci.yml
 make format       # gofumpt
 make fuzz FUZZPKG=./internal/envapi/...   # fuzz each target for FUZZTIME (10s)
 make fuzz-regression                      # replay the fuzz seed corpus only
+GETH=… make dev-node                      # dev chain + node kept up for manual tests
 ```
 
 Changes go through pull requests (agreed, not enforced: `main` has no branch
@@ -114,3 +115,4 @@ bee's exclusions. Its dependencies still have to be added to `go.mod`.
 | `cmd/envelope` | `main` and the `cmd` package that builds the command line on top of bee's |
 | `internal/envapi` | the envelope's HTTP API: proxy to bee and in-process routes |
 | `docs` | how to run and test |
+| `scripts` | `stamping-check.sh`: checks the envelope's stamping by hand against a running node (dev chain or testnet) |

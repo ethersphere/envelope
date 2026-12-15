@@ -158,6 +158,10 @@ test-conformance: ## Run the conformance suite against BEE_API_URL (bee or the e
 test-conformance-node: binary ## Start an isolated node and run the suite against TARGET (bee or envelope).
 	test/conformance/run.sh $(or $(TARGET),envelope)
 
+.PHONY: dev-node
+dev-node: binary ## Start the conformance node (with GETH: dev chain, postage contract, funded account) and keep it up for manual tests.
+	HOLD=1 test/conformance/run.sh envelope
+
 .PHONY: clean
 clean:
 	$(GO) clean

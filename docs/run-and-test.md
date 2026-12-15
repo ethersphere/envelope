@@ -189,8 +189,83 @@ pkill -x envelope        # or Ctrl-C in the node's terminal
 rm -rf /tmp/envelope-test
 ```
 
+## 7. Stamping by hand on a dev chain
+
+The envelope stamps uploads, serves the stamp reads and buys, tops up and dilutes batches itself (the stamping plan's steps 1–3). To try that by hand with nothing at stake, start the conformance node and keep it up: a local geth dev chain with the real BZZ token and PostageStamp contract, a light node with ETH and BZZ, and one upload batch. Install geth first (the command is in `test/conformance/README.md`, under Run), stop any other node, then:
+
+```sh
+cd envelope
+GETH=$(go env GOPATH)/bin/geth NODE_LOG=/tmp/envelope-dev.log make dev-node
+```
+
+When it prints `node is up`, the node runs on other ports than section 4's, so it doesn't clash with a node of yours:
+
+```
+  bee api:      http://127.0.0.1:21633
+  envelope api: http://127.0.0.1:21733
+  node log:     /tmp/envelope-dev.log
+  dev chain:    http://127.0.0.1:21545
+  ...
+  upload batch: <id> (snapshot only, not on the contract)
+```
+
+From a second terminal, run the check script. It asks before each transaction (`YES=1` doesn't):
+
+```sh
+export ENVELOPE=http://127.0.0.1:21733 BEE=http://127.0.0.1:21633 NODE_LOG=/tmp/envelope-dev.log
+scripts/stamping-check.sh                                # reads only
+BUY=1 TOPUP=100 DILUTE=1 YES=1 scripts/stamping-check.sh  # buy, top up, dilute
+```
+
+What it checks, step by step:
+- `GET /stamps` lists the same batches on both ports;
+- the buy through the envelope answers 201 with `batchID` and `txHash`; the batch then appears in `GET /stamps/{id}` with its label (`stamping-check`) once the node's chain listener sees it, and becomes usable 10 blocks later (until then bee and the envelope both answer 400 "batch not usable");
+- bee's port gives the same batch as the envelope's (one stamping state, not two);
+- the top up answers 202, and the batch's `value` in `GET /batches/{id}` goes up;
+- the dilute answers 202, and the depth in `GET /stamps/{id}` goes up by one;
+- with `NODE_LOG`, the requests the envelope answered itself (`envelope api access`), grouped and counted.
+
+It ends with `all checks passed`, or stops at the first `FAIL` with the answer it got. Notes:
+- the upload step is skipped here: a direct upload waits for a peer to take the chunk and this node has none (`UPLOAD=1` forces it; it gives up after 2 minutes). The conformance suite covers uploads with deferred pushes; a real push needs testnet (section 8);
+- the dev chain's price is 0, so `batchTTL` is -1 and `BUY=1` needs no `AMOUNT`;
+- the upload batch printed above is only in the node's snapshot, not on the contract: uploads work with it, top up and dilute don't (500). Buy a batch for those;
+- `curl` works too, for single calls: `curl -s -X POST http://127.0.0.1:21733/stamps/1000/17`, then `curl -s http://127.0.0.1:21733/stamps/<id>`.
+
+Ctrl-C in the first terminal stops the node and the chain and removes their data.
+
+## 8. Stamping on testnet
+
+This is the only test with a real network: a direct upload pushed to peers, and transactions on Sepolia. **It spends testnet funds (sETH for gas, sBZZ for batches); agree on it with the team first.** Run only this node.
+
+1. **Start a light node with the envelope** on its own data dir. `SEPOLIA_RPC` is a Sepolia RPC URL (keep keys out of shared docs and scripts). Swap is off, so no chequebook needs funding; the node only needs gas and BZZ for batches.
+   ```sh
+   cd envelope
+   ./dist/envelope start \
+     --data-dir ~/.bee/envelope-testnet --password <password> \
+     --mainnet=false --network-id 10 --bootnode /dnsaddr/sepolia.testnet.ethswarm.org \
+     --blockchain-rpc-endpoint "$SEPOLIA_RPC" \
+     --node-mode light --swap-enable=false \
+     --api-addr 127.0.0.1:1633 --p2p-addr :1634 --envelope-api-addr 127.0.0.1:1733 \
+     --verbosity debug 2>&1 | tee /tmp/envelope-testnet.log
+   ```
+2. **Fund it.** Its address:
+   ```sh
+   curl -s http://127.0.0.1:1633/addresses | python3 -c 'import sys,json; print(json.load(sys.stdin)["ethereum"])'
+   ```
+   Send it some sETH (gas) and sBZZ (the batch). `curl -s http://127.0.0.1:1633/wallet` shows both balances.
+3. **Wait for the postage sync and for peers.** `curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:1733/stamps` answers 503 while the sync runs, then 200; `curl -s http://127.0.0.1:1633/topology | python3 -c 'import sys,json; print(json.load(sys.stdin)["connected"])'` should be above 0.
+4. **Run the check**, with a real amount. The contract wants at least a day of storage per chunk; the script prints the current price if `AMOUNT` is missing, and the cost before each transaction:
+   ```sh
+   export NODE_LOG=/tmp/envelope-testnet.log
+   curl -s http://127.0.0.1:1633/chainstate          # currentPrice: PLUR per chunk per block
+   BUY=1 AMOUNT=<per-chunk amount> TOPUP=<amount> DILUTE=1 scripts/stamping-check.sh
+   ```
+   A batch is usable 10 blocks after the buy (about 2 minutes on Sepolia), so the run takes a few minutes. With peers, it also uploads a chunk with the new batch through the envelope (stamped in the envelope, pushed to the network), reads it back, and checks that the batch's buckets count it on both ports.
+5. **To reuse a batch** instead of buying one: `BATCH=<id> scripts/stamping-check.sh` (add `TOPUP`/`DILUTE` as needed; dilute only works for batches this node bought).
+6. **Stop** with Ctrl-C. The batch stays on chain until its balance runs out; keep `~/.bee/envelope-testnet` to reuse it.
+
 ## What this doesn't cover yet
 
-- **Uploads and stamps by hand:** these need a light or full node with a blockchain RPC endpoint and a postage batch. The conformance suite covers uploads without one (`GETH=… make test-conformance-node`, see its README).
+- **Uploads and stamps by hand:** sections 7 (dev chain) and 8 (testnet). A SOC upload with a batch ID (`POST /soc/{owner}/{id}`) needs a signed SOC, so it is only in the conformance suite and the unit tests, not in the check script.
 - **Retrieving a real chunk in-process:** this needs peers. The isolated node has none, so T4 shows the path, not a successful fetch.
 - **CI:** GitHub Actions runs on every pull request and push to `main`. `ci.yml`: build, vet, lint, a compile for every release platform, unit tests with the race detector on Linux, unit tests on macOS and Windows, and the conformance suite against bee and the envelope on an isolated node with a test-only postage batch. `docker.yml` builds the image when its inputs change; `codeql.yml` scans the code. Because `go.mod` uses `replace => ../bee`, the workflows check out ethersphere/bee `cli-embedding-poc` next to the envelope. The manual tests above are still manual.
