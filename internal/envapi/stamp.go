@@ -22,6 +22,12 @@ const (
 	// msgBatchNotUsable is bee's message for a batch it won't stamp with:
 	// unknown to its issuers, too new or expired.
 	msgBatchNotUsable = "batch not usable yet or does not exist"
+	// msgCouldNotSync is bee's message when an upload's chunks can't be
+	// synced to the network.
+	msgCouldNotSync = "could not sync chunk"
+	// msgDoneSplitFailed is bee's message when an upload fails as its
+	// upload session ends.
+	msgDoneSplitFailed = "done split failed"
 )
 
 var (

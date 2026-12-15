@@ -6,6 +6,7 @@ package envapi
 
 import (
 	"bytes"
+	"crypto/rand"
 	"encoding/hex"
 	"errors"
 	"io"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/ethersphere/bee/v2/pkg/cac"
 	"github.com/ethersphere/bee/v2/pkg/log"
+	"github.com/ethersphere/bee/v2/pkg/swarm"
 )
 
 // TestOperatorErrorLogs checks that the routes the envelope serves itself
@@ -25,6 +27,9 @@ import (
 func TestOperatorErrorLogs(t *testing.T) {
 	ch, _ := cac.New([]byte("chunk for the log test"))
 	unknownID := hex.EncodeToString(bytes.Repeat([]byte{0xcc}, 32))
+	// Distinct chunks, more than the small batch below has slots for.
+	overissue := make([]byte, 5*swarm.ChunkSize)
+	_, _ = rand.Read(overissue)
 
 	tests := []struct {
 		name   string
@@ -50,6 +55,34 @@ func TestOperatorErrorLogs(t *testing.T) {
 			path:   func(*stampingEnv) string { return "/chunks" },
 			body:   ch.Data(),
 			want:   "chunk upload failed",
+		},
+		{
+			name:   "bytes stamper",
+			method: http.MethodPost,
+			path:   func(*stampingEnv) string { return "/bytes" },
+			header: map[string]string{"Swarm-Postage-Batch-Id": unknownID, "Swarm-Deferred-Upload": "false"},
+			body:   []byte("data"),
+			want:   "get putter failed",
+		},
+		{
+			name:   "bytes push",
+			setup:  func(_ *stampingEnv, c *fakeChunks) { c.uploadErr = errors.New("push failed") },
+			method: http.MethodPost,
+			path:   func(*stampingEnv) string { return "/bytes" },
+			header: map[string]string{"Swarm-Deferred-Upload": "false"},
+			body:   []byte("data"),
+			want:   "done split failed",
+		},
+		{
+			name: "bytes split",
+			setup: func(e *stampingEnv, _ *fakeChunks) {
+				*e = *newStampingEnv(t, testBatch{id: e.batch.id, depth: 2, bucketDepth: 1, immutable: true, onChain: true})
+			},
+			method: http.MethodPost,
+			path:   func(*stampingEnv) string { return "/bytes" },
+			header: map[string]string{"Swarm-Deferred-Upload": "false"},
+			body:   overissue,
+			want:   "split write all failed",
 		},
 		{
 			name:   "stamp signing",
@@ -98,6 +131,9 @@ func TestOperatorErrorLogs(t *testing.T) {
 			header := tc.header
 			if header == nil && tc.method == http.MethodPost && tc.path(e) == "/chunks" {
 				header = map[string]string{"Swarm-Postage-Stamp": hex.EncodeToString(testStamp(t))}
+			}
+			if tc.path(e) == "/bytes" && header["Swarm-Postage-Batch-Id"] == "" {
+				header["Swarm-Postage-Batch-Id"] = hex.EncodeToString(e.batch.id)
 			}
 
 			var buf syncBuffer

@@ -142,9 +142,9 @@ func socUploadError(err error) (int, string) {
 	if !errors.As(err, &chErr) || chErr.Code != node.ChunkErrorInvalid {
 		// The push failed: bee reports it when the upload session ends.
 		if errors.Is(err, pusher.ErrCouldNotSync) {
-			return http.StatusInternalServerError, "could not sync chunk"
+			return http.StatusInternalServerError, msgCouldNotSync
 		}
-		return http.StatusInternalServerError, "done split failed"
+		return http.StatusInternalServerError, msgDoneSplitFailed
 	}
 	if errors.Is(err, storage.ErrNotFound) || errors.Is(err, postage.ErrChainDisabled) {
 		// bee looks up the stamp's batch before anything else.

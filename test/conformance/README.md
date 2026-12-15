@@ -36,7 +36,7 @@ CI runs both, with a postage batch (below), and both must pass. Node and chain l
   ```sh
   BEE_API_URL=http://127.0.0.1:1733 BEE_BATCH_ID=<batch id> make test-conformance
   ```
-- **Direct uploads:** `TestStampedChunkUpload`, `TestBatchChunkUpload` and `TestSOCDirectUpload` push a chunk without a tag, which needs a full node or a node with peers; on a light node without peers it skips, in CI too. The error cases of `stamped_chunk_test.go` need neither.
+- **Direct uploads:** `TestStampedChunkUpload`, `TestBatchChunkUpload`, `TestSOCDirectUpload` and `TestBytesDirectUpload` push without a tag, which needs a full node or a node with peers; on a light node without peers it skips, in CI too. The error cases of `stamped_chunk_test.go` and `bytes_direct_test.go` need neither.
 - **Request timeout:** each request may take up to 3 minutes. On a node with peers, bee can search the network for a missing address for more than 90 s before it answers. Set `BEE_REQUEST_TIMEOUT` (a Go duration, e.g. `5m`) to change it.
 - **Comparing speed:** on a node with peers, run bee and the envelope one after the other and the second is faster: bee caches retrieved chunks and remembers recent "not found" answers. Swap the order before reading anything into timings.
 - **Without `BEE_API_URL`:** every test skips. `make test` doesn't run the suite at all, because it's behind the `conformance` build tag.

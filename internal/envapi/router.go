@@ -194,6 +194,22 @@ func (api *Api) newRouter() http.Handler {
 		})).ServeHTTP(w, r)
 	}))
 
+	// Data write: POST /bytes as a direct upload with a batch ID is split
+	// with bee's pipeline, stamped with the node's stamping state and pushed
+	// in-process (bytes_post.go). Bee gets everything else: deferred (the
+	// default when Swarm-Deferred-Upload is absent), pinned and ACT uploads,
+	// and headers bee would refuse.
+	handleAPI("POST /bytes", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		req, ok := api.inProcessBytesPost(r)
+		if !ok {
+			proxy.ServeHTTP(w, r)
+			return
+		}
+		handlers.CompressHandler(own(func(w http.ResponseWriter, r *http.Request) {
+			api.bytesPostHandler(w, r, req)
+		})).ServeHTTP(w, r)
+	}))
+
 	// SOC write: POST /soc/{owner}/{id} as a direct upload, with a caller's
 	// stamp or a batch ID and a validly signed chunk, is pushed in-process the
 	// same way. Bee gets everything else, as for POST /chunks: deferred,
@@ -497,9 +513,9 @@ func chunkUploadError(err error) (int, string) {
 	if !errors.As(err, &chErr) || chErr.Code != node.ChunkErrorInvalid {
 		// The push failed: bee reports it when the upload session ends.
 		if errors.Is(err, pusher.ErrCouldNotSync) {
-			return http.StatusInternalServerError, "could not sync chunk"
+			return http.StatusInternalServerError, msgCouldNotSync
 		}
-		return http.StatusInternalServerError, "done split failed"
+		return http.StatusInternalServerError, msgDoneSplitFailed
 	}
 	switch {
 	case errors.Is(err, storage.ErrNotFound), errors.Is(err, postage.ErrChainDisabled):
