@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -52,7 +53,7 @@ func TestStartServesPingAndShutsDown(t *testing.T) {
 	cfg := viper.New()
 	cfg.Set(optionEnvelopeAPIAddr, "127.0.0.1:0")
 
-	addr, err := start(ctx, nil, cfg)
+	addr, err := (&Server{}).start(ctx, nil, cfg)
 	if err != nil {
 		t.Fatalf("start: %v", err)
 	}
@@ -120,4 +121,70 @@ func httpPost(t *testing.T, url, contentType string, body io.Reader) (*http.Resp
 	}
 	req.Header.Set("Content-Type", contentType)
 	return http.DefaultClient.Do(req)
+}
+
+// TestStopWaitsForRequests checks that Stop, bee's pre-node-shutdown hook,
+// returns only once the requests the envelope is serving have finished, so
+// none of them uses the node's state after the node closes it; and that the
+// envelope takes no new requests meanwhile.
+func TestStopWaitsForRequests(t *testing.T) {
+	arrived, release := make(chan struct{}), make(chan struct{})
+	slowBee := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		close(arrived)
+		<-release
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(slowBee.Close)
+	var releaseOnce sync.Once
+	unblock := func() { releaseOnce.Do(func() { close(release) }) }
+	t.Cleanup(unblock) // runs before slowBee.Close, which waits for the handler
+
+	cfg := viper.New()
+	cfg.Set(optionEnvelopeAPIAddr, "127.0.0.1:0")
+	cfg.Set(optionBeeAPIAddr, strings.TrimPrefix(slowBee.URL, "http://"))
+	s := &Server{}
+	addr, err := s.start(t.Context(), nil, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	status := make(chan int, 1)
+	go func() {
+		resp, err := httpGet(t, "http://"+addr+"/health")
+		if err != nil {
+			status <- 0
+			return
+		}
+		resp.Body.Close()
+		status <- resp.StatusCode
+	}()
+	<-arrived
+
+	stopped := make(chan error, 1)
+	go func() { stopped <- s.Stop() }()
+	select {
+	case err := <-stopped:
+		t.Fatalf("Stop returned (%v) while a request was in flight", err)
+	case <-time.After(200 * time.Millisecond):
+	}
+	if conn, err := (&net.Dialer{Timeout: time.Second}).DialContext(t.Context(), "tcp", addr); err == nil {
+		conn.Close()
+		t.Fatal("the envelope still accepts connections while stopping")
+	}
+
+	unblock()
+	if err := <-stopped; err != nil {
+		t.Fatalf("Stop: %v", err)
+	}
+	if got := <-status; got != http.StatusOK {
+		t.Fatalf("in-flight request got %d, want bee's 200", got)
+	}
+}
+
+// TestStopBeforeStart checks that Stop is a no-op when the envelope never
+// started, as when the node fails before the post-start hook.
+func TestStopBeforeStart(t *testing.T) {
+	if err := (&Server{}).Stop(); err != nil {
+		t.Fatal(err)
+	}
 }

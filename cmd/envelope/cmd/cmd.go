@@ -18,12 +18,16 @@ import (
 // Extra options, such as arguments and outputs for tests, are applied after
 // the envelope's own.
 func NewCommand(opts ...beecmd.Option) (*beecmd.Command, error) {
+	srv := &envapi.Server{}
 	c, err := beecmd.NewCommand(append([]beecmd.Option{
 		beecmd.WithExtraCommands(extraCommands()...),
 		beecmd.WithCommandFlags("start", envapi.Flags),
 		// printconfig lists and validates the same keys as start.
 		beecmd.WithCommandFlags("printconfig", envapi.Flags),
-		beecmd.WithPostNodeStart(envapi.Start),
+		beecmd.WithPostNodeStart(srv.Start),
+		// Stop the envelope's API before the node closes the stamping state
+		// its requests use.
+		beecmd.WithPreNodeShutdown(srv.Stop),
 		beecmd.WithOpenStamping(stamping.Open),
 	}, opts...)...)
 	if err != nil {

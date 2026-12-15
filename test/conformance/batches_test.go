@@ -70,6 +70,9 @@ func TestBatchesErrors(t *testing.T) {
 		{"short batch id", http.MethodGet, "/batches/abcd", http.StatusBadRequest, "invalid path params"},
 		{"batch id not hex", http.MethodGet, "/batches/zz", http.StatusBadRequest, "invalid path params"},
 		{"wrong method", http.MethodPost, "/batches", http.StatusMethodNotAllowed, http.StatusText(http.StatusMethodNotAllowed)},
+		{"unknown batch under /v1", http.MethodGet, "/v1/batches/" + strings.Repeat("cd", 32), http.StatusNotFound, "batch not found"},
+		{"unknown stamp under /v1", http.MethodGet, "/v1/stamps/" + strings.Repeat("cd", 32), http.StatusNotFound, "issuer does not exist"},
+		{"stamp signing, unknown batch, under /v1", http.MethodPost, "/v1/envelope/" + strings.Repeat("ab", 32), http.StatusBadRequest, "invalid header params"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

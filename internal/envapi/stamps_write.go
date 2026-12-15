@@ -19,6 +19,7 @@ import (
 	"github.com/ethersphere/bee/v2/pkg/sctx"
 	"github.com/ethersphere/bee/v2/pkg/swarm"
 	"github.com/ethersphere/bee/v2/pkg/transaction"
+	"golang.org/x/sync/semaphore"
 )
 
 // The batch writes (POST /stamps/{amount}/{depth},
@@ -53,13 +54,16 @@ const (
 type batchWrites struct {
 	contract postagecontract.Interface
 	min, max int // Fee-Priority bounds
-	// busy holds one token: bee allows one on-chain postage operation at a
-	// time and answers 429 to the others.
-	busy chan struct{}
+	// writes is the node's one-at-a-time lock for batch writes
+	// (node.PostageContract.Writes), shared with bee's API: bee answers 429
+	// while it is held, and so does the envelope.
+	writes *semaphore.Weighted
 }
 
 func newBatchWrites(st *node.Stamping) *batchWrites {
-	if st == nil || st.Contract == nil {
+	// Without the node's lock, the envelope leaves batch writes to bee
+	// rather than run them beside bee's.
+	if st == nil || st.Contract == nil || st.Contract.Writes == nil {
 		return nil
 	}
 	c := st.Contract
@@ -67,7 +71,7 @@ func newBatchWrites(st *node.Stamping) *batchWrites {
 		contract: postagecontract.New(c.Owner, c.Address, c.ABI, c.BZZToken, c.Transactions, st.Issuers, st.Batches, st.ChainEnabled, c.GasLimit),
 		min:      c.MinFeePriority,
 		max:      c.MaxFeePriority,
-		busy:     make(chan struct{}, 1),
+		writes:   c.Writes,
 	}
 }
 
@@ -201,16 +205,15 @@ func (api *Api) serveBatchWrite(w http.ResponseWriter, r *http.Request, route ba
 		jsonhttp.Forbidden(w, "Chain is disabled. This endpoint is unavailable.")
 		return
 	}
-	// The envelope's token only orders its own writes. A write proxied to
-	// bee can run at the same time; both send through the node's
-	// transaction service, which assigns the nonces under its own lock.
-	select {
-	case api.batches.busy <- struct{}{}:
-		defer func() { <-api.batches.busy }()
-	default:
+	// The node's lock, shared with bee's API: a write through either port
+	// waits for none and gets 429 while another runs, as on bee alone. Two
+	// writes at once could fail on chain: each sends an ERC-20 approve that
+	// replaces the allowance the other is about to spend.
+	if !api.batches.writes.TryAcquire(1) {
 		jsonhttp.TooManyRequests(w, "simultaneous on-chain operations not supported")
 		return
 	}
+	defer api.batches.writes.Release(1)
 	if !postageAvailable(w, st) {
 		return
 	}

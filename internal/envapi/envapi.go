@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/ethersphere/bee/v2/pkg/log"
@@ -36,6 +37,10 @@ const (
 	optionCORSAllowedOrigins = "cors-allowed-origins"
 
 	shutdownTimeout = 5 * time.Second
+
+	// beeAPIVersion is the path prefix bee also serves its API under
+	// (pkg/api apiVersion): /v1/chunks is /chunks.
+	beeAPIVersion = "v1"
 
 	// Server timeouts match bee's API server.
 	readHeaderTimeout = 3 * time.Second
@@ -62,18 +67,45 @@ func Flags(fs *pflag.FlagSet) {
 	fs.String(optionEnvelopeAPIAddr, defaultEnvelopeAPIAddr, "envelope API listen address (e.g. 0.0.0.0:1733 for all interfaces)")
 }
 
+// Server is the envelope's HTTP API. Its Start and Stop are bee's
+// post-node-start and pre-node-shutdown hooks.
+type Server struct {
+	mu  sync.Mutex
+	srv *http.Server // nil until started
+}
+
 // Start is the post-node-start hook. It boots the envelope's HTTP API in a
 // background goroutine bound to ctx and returns promptly, per the
 // WithPostNodeStart contract. A listen failure is returned synchronously so the
 // node start aborts cleanly.
-func Start(ctx context.Context, b *node.Bee, cfg *viper.Viper) error {
-	_, err := start(ctx, b, cfg)
+func (s *Server) Start(ctx context.Context, b *node.Bee, cfg *viper.Viper) error {
+	_, err := s.start(ctx, b, cfg)
 	return err
+}
+
+// Stop is the pre-node-shutdown hook. It stops the envelope's HTTP API and
+// waits, up to shutdownTimeout, for the requests it is serving: they use the
+// node's stamping state, which the node closes once Stop returns. A stamp
+// issued after the node saved its stamp issuers would not be counted, and
+// the next start would hand out its index again.
+func (s *Server) Stop() error {
+	s.mu.Lock()
+	srv := s.srv
+	s.mu.Unlock()
+	if srv == nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
+	defer cancel()
+	if err := srv.Shutdown(ctx); err != nil {
+		return fmt.Errorf("envelope api shutdown: %w", err)
+	}
+	return nil
 }
 
 // start performs the listen+serve and returns the bound address. It is the
 // testable core of Start: tests drive it with a nil node and an ephemeral port.
-func start(ctx context.Context, b *node.Bee, cfg *viper.Viper) (string, error) {
+func (s *Server) start(ctx context.Context, b *node.Bee, cfg *viper.Viper) (string, error) {
 	logger, err := newLogger(cfg)
 	if err != nil {
 		return "", err
@@ -106,7 +138,11 @@ func start(ctx context.Context, b *node.Bee, cfg *viper.Viper) (string, error) {
 		ErrorLog:          newErrorLog(logger, "envelope api server"),
 	}
 
-	// Bind the server lifecycle to ctx: shut down when the node shuts down.
+	s.mu.Lock()
+	s.srv = srv
+	s.mu.Unlock()
+
+	// Also shut down when ctx ends, for runs that stop without Stop.
 	go func() {
 		<-ctx.Done()
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)

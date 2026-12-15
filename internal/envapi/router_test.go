@@ -48,7 +48,7 @@ func startEnvelopeAgainst(t *testing.T, beeAddr string) string {
 	cfg := viper.New()
 	cfg.Set(optionEnvelopeAPIAddr, "127.0.0.1:0")
 	cfg.Set(optionBeeAPIAddr, beeAddr)
-	addr, err := start(ctx, nil, cfg)
+	addr, err := (&Server{}).start(ctx, nil, cfg)
 	if err != nil {
 		t.Fatalf("start: %v", err)
 	}

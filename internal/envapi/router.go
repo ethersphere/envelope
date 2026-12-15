@@ -138,13 +138,21 @@ func (api *Api) newRouter() http.Handler {
 
 	proxy := newBeeProxy(api.beeURL, logger)
 
+	// handleAPI registers one of bee's API routes the envelope serves, at
+	// its path and under /v1, as bee serves each of them at both.
+	handleAPI := func(pattern string, h http.Handler) {
+		method, path, _ := strings.Cut(pattern, " ")
+		mux.Handle(pattern, h)
+		mux.Handle(method+" /"+beeAPIVersion+path, h)
+	}
+
 	// Chunk read: GET /chunks/{address} for a plain hex address is served
 	// in-process from the node's netstore. Everything else on this pattern
 	// goes to bee, which already handles it: HEAD (bee's local-only existence
 	// check), the websocket stream, CIDs and ENS names, invalid addresses, and
 	// requests that use ACT or Swarm-Cache.
 	chunkGet := own(api.chunkGetHandler)
-	mux.Handle("GET /chunks/{address}", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	handleAPI("GET /chunks/{address}", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !servedInProcess(r) {
 			proxy.ServeHTTP(w, r)
 			return
@@ -175,7 +183,7 @@ func (api *Api) newRouter() http.Handler {
 	// malformed stamps or batch IDs, and bodies that are not a chunk, so bee
 	// gives its own answer to them. Bee compresses the responses of POST
 	// routes for clients that accept gzip; so does this.
-	mux.Handle("POST /chunks", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	handleAPI("POST /chunks", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		up, ok := api.inProcessUpload(r)
 		if !ok {
 			proxy.ServeHTTP(w, r)
@@ -190,7 +198,7 @@ func (api *Api) newRouter() http.Handler {
 	// stamp or a batch ID and a validly signed chunk, is pushed in-process the
 	// same way. Bee gets everything else, as for POST /chunks: deferred,
 	// tagged and pinned uploads, malformed path, signature or body.
-	mux.Handle("POST /soc/{owner}/{id}", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	handleAPI("POST /soc/{owner}/{id}", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		up, ok := api.inProcessSOCUpload(r)
 		if !ok {
 			proxy.ServeHTTP(w, r)
@@ -206,7 +214,7 @@ func (api *Api) newRouter() http.Handler {
 	// does. Requests without a 32-byte hex address and batch ID go to bee.
 	// Bee compresses POST responses for clients that accept gzip; so does
 	// this.
-	mux.Handle("POST /envelope/{address}", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	handleAPI("POST /envelope/{address}", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		req, ok := api.inProcessStampSign(r)
 		if !ok {
 			proxy.ServeHTTP(w, r)
@@ -231,7 +239,7 @@ func (api *Api) newRouter() http.Handler {
 		"GET /batches/{batch_id}":        api.batchHandler,
 	} {
 		served := handlers.CompressHandler(own(h))
-		mux.Handle(pattern, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		handleAPI(pattern, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if !api.stampsServedInProcess(r) {
 				proxy.ServeHTTP(w, r)
 				return
@@ -250,7 +258,7 @@ func (api *Api) newRouter() http.Handler {
 		"PATCH /stamps/topup/{batch_id}/{amount}": routeTopUp,
 		"PATCH /stamps/dilute/{batch_id}/{depth}": routeDilute,
 	} {
-		mux.Handle(pattern, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		handleAPI(pattern, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if api.batches == nil {
 				proxy.ServeHTTP(w, r)
 				return

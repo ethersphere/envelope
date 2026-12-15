@@ -30,6 +30,7 @@ import (
 	"github.com/ethersphere/bee/v2/pkg/transaction"
 	transactionmock "github.com/ethersphere/bee/v2/pkg/transaction/mock"
 	"github.com/ethersphere/bee/v2/pkg/util/abiutil"
+	"golang.org/x/sync/semaphore"
 )
 
 // contractCall is what the contract mock saw.
@@ -99,7 +100,7 @@ func batchEnv(t *testing.T, st *node.Stamping, contract postagecontract.Interfac
 			contract: contract,
 			min:      transaction.FeePriorityLow,
 			max:      transaction.FeePriorityAggressive,
-			busy:     make(chan struct{}, 1),
+			writes:   semaphore.NewWeighted(1),
 		}
 	}
 	env := httptest.NewServer(api.newRouter())
@@ -286,7 +287,7 @@ func TestBatchWritesUnavailable(t *testing.T) {
 		message string
 	}{
 		{"chain disabled", func(e *stampingEnv, _ *batchWrites) { e.stamping.ChainEnabled = false }, http.StatusForbidden, "Chain is disabled. This endpoint is unavailable."},
-		{"another write running", func(_ *stampingEnv, b *batchWrites) { b.busy <- struct{}{} }, http.StatusTooManyRequests, "simultaneous on-chain operations not supported"},
+		{"another write running", func(_ *stampingEnv, b *batchWrites) { b.writes.TryAcquire(1) }, http.StatusTooManyRequests, "simultaneous on-chain operations not supported"},
 		{"syncing", func(e *stampingEnv, _ *batchWrites) {
 			e.stamping.SyncStatus = func() (bool, error) { return false, nil }
 		}, http.StatusServiceUnavailable, "syncing in progress"},
@@ -296,12 +297,12 @@ func TestBatchWritesUnavailable(t *testing.T) {
 		// Bee checks the chain before the semaphore.
 		{"chain disabled while busy", func(e *stampingEnv, b *batchWrites) {
 			e.stamping.ChainEnabled = false
-			b.busy <- struct{}{}
+			b.writes.TryAcquire(1)
 		}, http.StatusForbidden, "Chain is disabled. This endpoint is unavailable."},
 		// And the semaphore before the sync.
 		{"busy while syncing", func(e *stampingEnv, b *batchWrites) {
 			e.stamping.SyncStatus = func() (bool, error) { return false, nil }
-			b.busy <- struct{}{}
+			b.writes.TryAcquire(1)
 		}, http.StatusTooManyRequests, "simultaneous on-chain operations not supported"},
 	}
 	for _, tc := range tests {
@@ -394,6 +395,12 @@ func TestBatchWritesFallBackToBee(t *testing.T) {
 			t.Helper()
 			return newStampingEnv(t, usableBatch()).stamping
 		}},
+		{"no batch write lock", func(t *testing.T) *node.Stamping {
+			t.Helper()
+			st := newStampingEnv(t, usableBatch()).stamping
+			st.Contract = &node.PostageContract{}
+			return st
+		}},
 	} {
 		t.Run(st.name, func(t *testing.T) {
 			s := st.st(t)
@@ -475,6 +482,7 @@ func TestBatchCreateAddsIssuer(t *testing.T) {
 	e.stamping.Contract = &node.PostageContract{
 		Owner: owner, Address: postageAddr, ABI: postageABI, BZZToken: bzzAddr, Transactions: tx,
 		MinFeePriority: transaction.FeePriorityLow, MaxFeePriority: transaction.FeePriorityAggressive,
+		Writes: semaphore.NewWeighted(1),
 	}
 
 	bee := &fakeBee{}
@@ -512,5 +520,43 @@ func TestBatchCreateAddsIssuer(t *testing.T) {
 		issuer.BlockNumber() != blockNumber || !issuer.ImmutableFlag() || issuer.Amount().Int64() != 1000 {
 		t.Fatalf("issuer label %q depth %d bucket depth %d block %d immutable %v amount %v",
 			issuer.Label(), issuer.Depth(), issuer.BucketDepth(), issuer.BlockNumber(), issuer.ImmutableFlag(), issuer.Amount())
+	}
+}
+
+// TestBatchWritesShareNodeLock checks that the envelope takes the node's
+// batch write lock, the one bee's API takes: while bee holds it, the
+// envelope's batch writes answer 429, as bee's would.
+func TestBatchWritesShareNodeLock(t *testing.T) {
+	e := newStampingEnv(t, usableBatch())
+	nodeLock := semaphore.NewWeighted(1)
+	e.stamping.Contract = &node.PostageContract{
+		MinFeePriority: transaction.FeePriorityLow, MaxFeePriority: transaction.FeePriorityAggressive,
+		Writes: nodeLock,
+	}
+	bw := newBatchWrites(e.stamping)
+	if bw == nil || bw.writes != nodeLock {
+		t.Fatal("batch writes don't use the node's lock")
+	}
+	bee := &fakeBee{}
+	beeSrv := httptest.NewServer(bee)
+	t.Cleanup(beeSrv.Close)
+	beeURL, _ := url.Parse(beeSrv.URL)
+	env := httptest.NewServer((&Api{beeURL: beeURL, stamping: e.stamping, batches: bw}).newRouter())
+	t.Cleanup(env.Close)
+
+	if !nodeLock.TryAcquire(1) { // a write running through bee's API
+		t.Fatal("lock already held")
+	}
+	defer nodeLock.Release(1)
+	for _, w := range []struct{ method, path string }{
+		{http.MethodPost, "/stamps/1000/20"},
+		{http.MethodPatch, "/stamps/topup/" + hex.EncodeToString(usableBatch().id) + "/10"},
+		{http.MethodPatch, "/stamps/dilute/" + hex.EncodeToString(usableBatch().id) + "/21"},
+	} {
+		resp, body := doRequest(t, w.method, env.URL+w.path, nil)
+		wantError(t, resp, body, http.StatusTooManyRequests, "simultaneous on-chain operations not supported")
+	}
+	if bee.method != "" {
+		t.Fatalf("bee got %s %s; want nothing", bee.method, bee.path)
 	}
 }
