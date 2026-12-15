@@ -227,6 +227,7 @@ What it checks, step by step:
 
 It ends with `all checks passed`, or stops at the first `FAIL` with the answer it got. Notes:
 - the upload step is skipped here: a direct upload waits for a peer to take the chunk and this node has none (`UPLOAD=1` forces it; it gives up after 2 minutes). The conformance suite covers uploads with deferred pushes; a real push needs testnet (section 8);
+- changes the node didn't make (a top up by another account, a batch that expires) are not in the script: they need the dev chain's own account. The conformance suite covers them (`stamps_chain_test.go`);
 - the dev chain's price is 0, so `batchTTL` is -1 and `BUY=1` needs no `AMOUNT`;
 - the upload batch printed above is only in the node's snapshot, not on the contract: uploads work with it, top up and dilute don't (500). Buy a batch for those;
 - `curl` works too, for single calls: `curl -s -X POST http://127.0.0.1:21733/stamps/1000/17`, then `curl -s http://127.0.0.1:21733/stamps/<id>`.

@@ -10,9 +10,10 @@
 // It deploys the BZZ token and the PostageStamp contract from the bytecode
 // bee's contract bindings ship for testnet (go-storage-incentives-abi), the
 // same contract version whose ABI bee uses on a dev chain. The dev chain's
-// unlocked account sends every transaction and keeps the token's admin
-// roles. The node in DIR gets ETH for gas and BZZ. It prints the token and
-// postage contract addresses, one per line.
+// unlocked account sends every transaction, keeps the contracts' admin roles
+// and gets the postage price oracle role, so tests can change the price as
+// the oracle does. The node in DIR gets ETH for gas and BZZ. It prints the
+// token and postage contract addresses, one per line.
 package main
 
 import (
@@ -107,12 +108,25 @@ func run() error {
 		return err
 	}
 
+	// The price oracle role, for tests that change the price.
+	role, err := ch.call(ctx, postage, postageABI, "PRICE_ORACLE_ROLE")
+	if err != nil {
+		return err
+	}
+	data, err := postageABI.Pack("grantRole", common.BytesToHash(role), ch.from)
+	if err != nil {
+		return fmt.Errorf("pack grantRole: %w", err)
+	}
+	if _, err := ch.send(ctx, "grant the price oracle role", &postage, nil, data); err != nil {
+		return err
+	}
+
 	// Gas for the node, and BZZ: a hundredth of the supply.
 	eth := new(big.Int).Exp(big.NewInt(10), big.NewInt(20), nil) // 100 ETH
 	if _, err := ch.send(ctx, "fund node with ETH", &node, eth, nil); err != nil {
 		return err
 	}
-	data, err := tokenABI.Pack("transfer", node, new(big.Int).Div(supply, big.NewInt(100)))
+	data, err = tokenABI.Pack("transfer", node, new(big.Int).Div(supply, big.NewInt(100)))
 	if err != nil {
 		return fmt.Errorf("pack transfer: %w", err)
 	}
@@ -128,6 +142,19 @@ func run() error {
 type chain struct {
 	c    *rpc.Client
 	from common.Address
+}
+
+// call returns the result of a view method without arguments.
+func (ch *chain) call(ctx context.Context, to common.Address, a abi.ABI, method string) ([]byte, error) {
+	data, err := a.Pack(method)
+	if err != nil {
+		return nil, fmt.Errorf("pack %s: %w", method, err)
+	}
+	var out hexutil.Bytes
+	if err := ch.c.CallContext(ctx, &out, "eth_call", map[string]any{"to": to, "data": hexutil.Bytes(data)}, "latest"); err != nil {
+		return nil, fmt.Errorf("call %s: %w", method, err)
+	}
+	return out, nil
 }
 
 func (ch *chain) deploy(ctx context.Context, what, bin string, args []byte) (common.Address, error) {

@@ -150,6 +150,11 @@ if [ -n "$geth" ]; then
 	echo "batch: $batch"
 	export BEE_BATCH_ID=$batch
 	export BEE_CHAIN_WRITES=1
+	# For tests that act on the chain as someone else (a top up by another
+	# account, a price change): the dev chain and its contracts.
+	export BEE_DEV_CHAIN_RPC=http://$geth_addr
+	export BEE_POSTAGE_ADDRESS=$postage
+	export BEE_BZZ_TOKEN_ADDRESS=$token
 	chain_at_snapshot() { [ "$(block)" -ge "$snapshot_block" ]; }
 	wait_for 60 "block $snapshot_block" chain_at_snapshot
 
