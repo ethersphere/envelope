@@ -74,18 +74,28 @@ func newStamper(st *node.Stamping, batchID []byte) (postage.Stamper, func() erro
 	return postage.NewStamper(st.Stamps, issuer, st.Signer), save, nil
 }
 
+// stamperError maps the newStamper errors that bee's upload and stamp
+// signing routes all answer the same way: an unusable batch and a batch the
+// node has no issuer for. ok is false for any other error.
+func stamperError(err error) (status int, msg string, ok bool) {
+	switch {
+	case errors.Is(err, errBatchUnusable), errors.Is(err, postage.ErrNotUsable):
+		return http.StatusUnprocessableEntity, "batch not usable yet or does not exist", true
+	case errors.Is(err, postage.ErrNotFound):
+		return http.StatusNotFound, "batch with id not found", true
+	}
+	return 0, "", false
+}
+
 // stampError maps a stampChunk error to the status and message bee's
 // POST /chunks gives when it stamps the chunk itself.
 func stampError(err error) (int, string) {
+	if status, msg, ok := stamperError(err); ok {
+		return status, msg
+	}
 	switch {
-	case errors.Is(err, errBatchUnusable), errors.Is(err, postage.ErrNotUsable):
-		return http.StatusUnprocessableEntity, "batch not usable yet or does not exist"
-	case errors.Is(err, postage.ErrNotFound):
-		return http.StatusNotFound, "batch with id not found"
 	case errors.Is(err, postage.ErrBucketFull):
 		return http.StatusPaymentRequired, "batch is overissued"
-	case errors.Is(err, postage.ErrInvalidBatchSignature):
-		return http.StatusBadRequest, "stamp signature is invalid"
 	case errors.Is(err, errStamperSetup):
 		return http.StatusBadRequest, "get putter failed"
 	default:

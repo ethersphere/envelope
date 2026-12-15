@@ -80,7 +80,8 @@ func (api *Api) stampsServedInProcess(r *http.Request) bool {
 // postageAvailable answers as bee's checkChainAvailability and
 // postageSyncStatusCheckHandler do, and reports whether the request can go
 // on: the node has a chain backend, and the postage sync has reached the tip.
-func postageAvailable(w http.ResponseWriter, st *node.Stamping) bool {
+func (api *Api) postageAvailable(w http.ResponseWriter) bool {
+	st := api.stamping
 	if !st.ChainEnabled {
 		jsonhttp.Forbidden(w, "Chain is disabled. This endpoint is unavailable.")
 		return false
@@ -91,9 +92,12 @@ func postageAvailable(w http.ResponseWriter, st *node.Stamping) bool {
 	done, err := st.SyncStatus()
 	switch {
 	case err != nil:
+		api.log().Debug("postage access: syncing failed", "error", err)
+		api.log().Error(nil, "postage access: syncing failed")
 		jsonhttp.ServiceUnavailable(w, "syncing failed")
 		return false
 	case !done:
+		api.log().Error(nil, "postage access: syncing in progress")
 		jsonhttp.ServiceUnavailable(w, "syncing in progress")
 		return false
 	}
@@ -104,7 +108,7 @@ func postageAvailable(w http.ResponseWriter, st *node.Stamping) bool {
 // batch is still on chain.
 func (api *Api) stampsHandler(w http.ResponseWriter, _ *http.Request) {
 	st := api.stamping
-	if !postageAvailable(w, st) {
+	if !api.postageAvailable(w) {
 		return
 	}
 	issuers := st.Issuers.StampIssuers()
@@ -135,7 +139,7 @@ func (api *Api) stampsHandler(w http.ResponseWriter, _ *http.Request) {
 // stampHandler mirrors bee's GET /stamps/{batch_id}.
 func (api *Api) stampHandler(w http.ResponseWriter, r *http.Request) {
 	st := api.stamping
-	if !postageAvailable(w, st) {
+	if !api.postageAvailable(w) {
 		return
 	}
 	id, _ := hex.DecodeString(r.PathValue("batch_id")) // checked by stampsServedInProcess
@@ -146,6 +150,7 @@ func (api *Api) stampHandler(w http.ResponseWriter, r *http.Request) {
 	exists, err := st.Batches.Exists(id)
 	if err != nil {
 		api.log().Debug("exist check failed", "batch_id", hex.EncodeToString(id), "error", err)
+		api.log().Error(nil, "exist check failed")
 		jsonhttp.InternalServerError(w, "unable to check batch")
 		return
 	}
@@ -156,6 +161,7 @@ func (api *Api) stampHandler(w http.ResponseWriter, r *http.Request) {
 	ttl, err := batchTTLFromID(st, id)
 	if err != nil {
 		api.log().Debug("estimate batch expiration failed", "batch_id", hex.EncodeToString(id), "error", err)
+		api.log().Error(nil, "estimate batch expiration failed")
 		jsonhttp.InternalServerError(w, "unable to estimate batch expiration")
 		return
 	}
@@ -166,7 +172,7 @@ func (api *Api) stampHandler(w http.ResponseWriter, r *http.Request) {
 // stampBucketsHandler mirrors bee's GET /stamps/{batch_id}/buckets: the
 // number of stamps issued in each bucket of the batch.
 func (api *Api) stampBucketsHandler(w http.ResponseWriter, r *http.Request) {
-	if !postageAvailable(w, api.stamping) {
+	if !api.postageAvailable(w) {
 		return
 	}
 	id, _ := hex.DecodeString(r.PathValue("batch_id")) // checked by stampsServedInProcess
@@ -193,6 +199,7 @@ func (api *Api) stampIssuer(w http.ResponseWriter, id []byte) (*postage.StampIss
 	issuer, _, err := api.stamping.Issuers.GetStampIssuer(id)
 	if err != nil {
 		api.log().Debug("get stamp issuer: get issuer failed", "batch_id", hex.EncodeToString(id), "error", err)
+		api.log().Error(nil, "get stamp issuer: get issuer failed")
 		switch {
 		case errors.Is(err, postage.ErrNotUsable):
 			jsonhttp.BadRequest(w, "batch not usable")

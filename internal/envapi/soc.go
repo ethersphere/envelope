@@ -97,6 +97,7 @@ func (api *Api) socPostHandler(w http.ResponseWriter, r *http.Request, up chunkU
 		if err != nil {
 			status, msg := socStampError(err)
 			api.log().Debug("soc stamping failed", "chunk_address", up.addr, "batch_id", hex.EncodeToString(up.batchID), "error", err)
+			api.log().Error(nil, "soc stamping failed")
 			jsonhttp.Respond(w, status, msg)
 			return
 		}
@@ -107,6 +108,7 @@ func (api *Api) socPostHandler(w http.ResponseWriter, r *http.Request, up chunkU
 	if err != nil {
 		status, msg := socUploadError(err)
 		api.log().Debug("soc upload failed", "chunk_address", up.addr, "error", err)
+		api.log().Error(nil, "soc upload failed")
 		jsonhttp.Respond(w, status, msg)
 		return
 	}
@@ -124,16 +126,13 @@ func (api *Api) socPostHandler(w http.ResponseWriter, r *http.Request, up chunkU
 // answers any failure to stamp (a full bucket too) with 400 "chunk write
 // error", and a failed batch lookup with a bare 400.
 func socStampError(err error) (int, any) {
-	switch {
-	case errors.Is(err, errBatchUnusable), errors.Is(err, postage.ErrNotUsable):
-		return http.StatusUnprocessableEntity, "batch not usable yet or does not exist"
-	case errors.Is(err, postage.ErrNotFound):
-		return http.StatusNotFound, "batch with id not found"
-	case errors.Is(err, errStamperSetup):
-		return http.StatusBadRequest, nil
-	default:
-		return http.StatusBadRequest, msgChunkWriteError
+	if status, msg, ok := stamperError(err); ok {
+		return status, msg
 	}
+	if errors.Is(err, errStamperSetup) {
+		return http.StatusBadRequest, nil
+	}
+	return http.StatusBadRequest, msgChunkWriteError
 }
 
 // socUploadError maps an UploadChunk error to the status and message bee's

@@ -87,7 +87,7 @@ func (api *Api) batchHandler(w http.ResponseWriter, r *http.Request) {
 // of one of the node's batches, in the stamp issuers bee uses too.
 func (api *Api) stampLabelHandler(w http.ResponseWriter, r *http.Request) {
 	st := api.stamping
-	if !postageAvailable(w, st) {
+	if !api.postageAvailable(w) {
 		return
 	}
 	id, _ := hex.DecodeString(r.PathValue("batch_id")) // checked by stampsServedInProcess
@@ -96,6 +96,7 @@ func (api *Api) stampLabelHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		api.log().Debug("patch stamp: decode body failed", "batch_id", hex.EncodeToString(id), "error", err)
+		api.log().Error(nil, "patch stamp: decode body failed")
 		jsonhttp.BadRequest(w, "invalid request body")
 		return
 	}
@@ -105,6 +106,7 @@ func (api *Api) stampLabelHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := st.Issuers.UpdateIssuerLabel(id, body.Label); err != nil {
 		api.log().Debug("patch stamp: update label failed", "batch_id", hex.EncodeToString(id), "error", err)
+		api.log().Error(nil, "patch stamp: update label failed")
 		if errors.Is(err, postage.ErrNotFound) {
 			jsonhttp.NotFound(w, "issuer does not exist")
 		} else {

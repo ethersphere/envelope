@@ -2,9 +2,11 @@
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
-// Package envapi is the envelope's high-level API surface. In this PoC it
-// exposes a single test route to prove the envelope can stand up its own HTTP
-// API in-process against the embedded bee node.
+// Package envapi is the envelope's HTTP API. It serves bee's whole API on
+// its own port: the routes it has ported (chunk, SOC and data reads and
+// uploads, stamp signing, the stamp and batch reads and writes) in-process,
+// with the embedded node's services and stamping state, and every other
+// request by forwarding it to bee's API unchanged.
 package envapi
 
 import (
@@ -49,7 +51,6 @@ const (
 
 type Api struct {
 	logger log.Logger
-	bee    *node.Bee
 	beeURL *url.URL        // base URL of the bee API that proxied routes forward to
 	chunks node.RPCService // in-process access to the node's netstore; nil when no node
 	// stamping is the node's stamping state, for uploads the envelope stamps
@@ -122,7 +123,6 @@ func (s *Server) start(ctx context.Context, b *node.Bee, cfg *viper.Viper) (stri
 	}
 	api := &Api{
 		logger:             logger,
-		bee:                b,
 		beeURL:             beeURL,
 		corsAllowedOrigins: cfg.GetStringSlice(optionCORSAllowedOrigins),
 	}

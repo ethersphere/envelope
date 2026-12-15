@@ -294,12 +294,7 @@ func TestBatchWritesUnavailable(t *testing.T) {
 		{"sync failed", func(e *stampingEnv, _ *batchWrites) {
 			e.stamping.SyncStatus = func() (bool, error) { return false, errors.New("rpc down") }
 		}, http.StatusServiceUnavailable, "syncing failed"},
-		// Bee checks the chain before the semaphore.
-		{"chain disabled while busy", func(e *stampingEnv, b *batchWrites) {
-			e.stamping.ChainEnabled = false
-			b.writes.TryAcquire(1)
-		}, http.StatusForbidden, "Chain is disabled. This endpoint is unavailable."},
-		// And the semaphore before the sync.
+		// Bee checks the semaphore before the sync.
 		{"busy while syncing", func(e *stampingEnv, b *batchWrites) {
 			e.stamping.SyncStatus = func() (bool, error) { return false, nil }
 			b.writes.TryAcquire(1)

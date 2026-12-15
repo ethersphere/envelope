@@ -58,12 +58,10 @@ func (api *Api) stampSignHandler(w http.ResponseWriter, _ *http.Request, req sta
 	stamper, save, err := newStamper(st, req.batchID)
 	if err != nil {
 		api.log().Debug("sign stamp: get stamper failed", "batch_id", hex.EncodeToString(req.batchID), "error", err)
-		switch {
-		case errors.Is(err, errBatchUnusable), errors.Is(err, postage.ErrNotUsable):
-			jsonhttp.UnprocessableEntity(w, "batch not usable yet or does not exist")
-		case errors.Is(err, postage.ErrNotFound):
-			jsonhttp.NotFound(w, "batch with id not found")
-		default:
+		api.log().Error(err, "sign stamp: get stamper failed")
+		if status, msg, ok := stamperError(err); ok {
+			jsonhttp.Respond(w, status, msg)
+		} else {
 			jsonhttp.InternalServerError(w, nil)
 		}
 		return
@@ -73,6 +71,7 @@ func (api *Api) stampSignHandler(w http.ResponseWriter, _ *http.Request, req sta
 	stamp, err := stamper.Stamp(req.addr, req.addr)
 	if err != nil {
 		api.log().Debug("sign stamp failed", "batch_id", hex.EncodeToString(req.batchID), "error", err)
+		api.log().Error(nil, "sign stamp failed")
 		if errors.Is(err, postage.ErrBucketFull) {
 			jsonhttp.PaymentRequired(w, "batch is overissued")
 		} else {
@@ -81,11 +80,13 @@ func (api *Api) stampSignHandler(w http.ResponseWriter, _ *http.Request, req sta
 		return
 	}
 	if err := save(); err != nil {
+		api.log().Error(err, "sign stamp: save stamp issuer failed", "batch_id", hex.EncodeToString(req.batchID))
 		jsonhttp.InternalServerError(w, "failed to save stamp issuer")
 		return
 	}
 	issuer, err := st.Signer.EthereumAddress()
 	if err != nil {
+		api.log().Error(err, "sign stamp: signer ethereum address failed")
 		jsonhttp.InternalServerError(w, "signer ethereum address")
 		return
 	}

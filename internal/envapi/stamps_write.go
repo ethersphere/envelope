@@ -196,25 +196,23 @@ type batchWriteResponse struct {
 	TxHash  string   `json:"txHash"`
 }
 
-// serveBatchWrite answers a well-formed batch write as bee does: 403 without
-// a chain, 429 while another on-chain postage operation runs, 503 while the
-// postage sync runs, then the transaction.
+// serveBatchWrite answers a well-formed batch write as bee does: 429 while
+// another on-chain postage operation runs, 403 without a chain, 503 while the
+// postage sync runs, then the transaction. The router only sends it requests
+// when the node has a postage contract, which it has only with a chain, so
+// bee's 403 before the 429 can't come up here.
 func (api *Api) serveBatchWrite(w http.ResponseWriter, r *http.Request, route batchRoute, req batchWrite) {
-	st := api.stamping
-	if !st.ChainEnabled {
-		jsonhttp.Forbidden(w, "Chain is disabled. This endpoint is unavailable.")
-		return
-	}
 	// The node's lock, shared with bee's API: a write through either port
 	// waits for none and gets 429 while another runs, as on bee alone. Two
 	// writes at once could fail on chain: each sends an ERC-20 approve that
 	// replaces the allowance the other is about to spend.
 	if !api.batches.writes.TryAcquire(1) {
+		api.log().Error(nil, "postage access: simultaneous on-chain operations not supported")
 		jsonhttp.TooManyRequests(w, "simultaneous on-chain operations not supported")
 		return
 	}
 	defer api.batches.writes.Release(1)
-	if !postageAvailable(w, st) {
+	if !api.postageAvailable(w) {
 		return
 	}
 	ctx := req.gas(r.Context())

@@ -1,0 +1,136 @@
+// Copyright 2026 The Swarm Authors. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package envapi
+
+import (
+	"bytes"
+	"encoding/hex"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"testing"
+
+	"github.com/ethersphere/bee/v2/pkg/cac"
+	"github.com/ethersphere/bee/v2/pkg/log"
+)
+
+// TestOperatorErrorLogs checks that the routes the envelope serves itself
+// log their failures at error level, where bee's handlers do, and not only
+// at debug level: an operator running at the default verbosity sees them.
+func TestOperatorErrorLogs(t *testing.T) {
+	ch, _ := cac.New([]byte("chunk for the log test"))
+	unknownID := hex.EncodeToString(bytes.Repeat([]byte{0xcc}, 32))
+
+	tests := []struct {
+		name   string
+		setup  func(e *stampingEnv, chunks *fakeChunks)
+		method string
+		path   func(e *stampingEnv) string
+		header map[string]string
+		body   []byte
+		want   string
+	}{
+		{
+			name:   "chunk stamping",
+			method: http.MethodPost,
+			path:   func(*stampingEnv) string { return "/chunks" },
+			header: map[string]string{"Swarm-Postage-Batch-Id": unknownID},
+			body:   ch.Data(),
+			want:   "chunk stamping failed",
+		},
+		{
+			name:   "chunk upload",
+			setup:  func(_ *stampingEnv, c *fakeChunks) { c.uploadErr = errors.New("push failed") },
+			method: http.MethodPost,
+			path:   func(*stampingEnv) string { return "/chunks" },
+			body:   ch.Data(),
+			want:   "chunk upload failed",
+		},
+		{
+			name:   "stamp signing",
+			method: http.MethodPost,
+			path:   func(*stampingEnv) string { return "/envelope/" + strings.Repeat("ab", 32) },
+			header: map[string]string{"Swarm-Postage-Batch-Id": unknownID},
+			want:   "sign stamp: get stamper failed",
+		},
+		{
+			name:   "stamp read",
+			method: http.MethodGet,
+			path:   func(*stampingEnv) string { return "/stamps/" + unknownID },
+			want:   "get stamp issuer: get issuer failed",
+		},
+		{
+			name: "postage sync",
+			setup: func(e *stampingEnv, _ *fakeChunks) {
+				e.stamping.SyncStatus = func() (bool, error) { return false, nil }
+			},
+			method: http.MethodGet,
+			path:   func(*stampingEnv) string { return "/stamps" },
+			want:   "postage access: syncing in progress",
+		},
+		{
+			name:   "label body",
+			method: http.MethodPatch,
+			path:   func(e *stampingEnv) string { return "/stamps/" + hex.EncodeToString(e.batch.id) },
+			body:   []byte("{"),
+			want:   "patch stamp: decode body failed",
+		},
+		{
+			name:   "label update",
+			method: http.MethodPatch,
+			path:   func(*stampingEnv) string { return "/stamps/" + unknownID },
+			body:   []byte(`{"label":"x"}`),
+			want:   "patch stamp: update label failed",
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newStampingEnv(t, usableBatch())
+			chunks := &fakeChunks{}
+			if tc.setup != nil {
+				tc.setup(e, chunks)
+			}
+			header := tc.header
+			if header == nil && tc.method == http.MethodPost && tc.path(e) == "/chunks" {
+				header = map[string]string{"Swarm-Postage-Stamp": hex.EncodeToString(testStamp(t))}
+			}
+
+			var buf syncBuffer
+			logger := log.NewLogger("envelope-test", log.WithSink(&buf), log.WithVerbosity(log.VerbosityInfo))
+			bee := httptest.NewServer(&fakeBee{})
+			t.Cleanup(bee.Close)
+			beeURL, _ := url.Parse(bee.URL)
+			env := httptest.NewServer((&Api{logger: logger, beeURL: beeURL, chunks: chunks, stamping: e.stamping}).newRouter())
+			t.Cleanup(env.Close)
+
+			req, err := http.NewRequestWithContext(t.Context(), tc.method, env.URL+tc.path(e), bytes.NewReader(tc.body))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for k, v := range header {
+				req.Header.Set(k, v)
+			}
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			body, _ := io.ReadAll(resp.Body)
+			resp.Body.Close()
+			if resp.StatusCode < http.StatusBadRequest {
+				t.Fatalf("got %d %s, want a failure", resp.StatusCode, body)
+			}
+
+			got := buf.String()
+			for _, want := range []string{`"level"="error"`, `"msg"="` + tc.want + `"`} {
+				if !strings.Contains(got, want) {
+					t.Errorf("log %q does not contain %q", got, want)
+				}
+			}
+		})
+	}
+}

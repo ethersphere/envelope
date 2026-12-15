@@ -445,6 +445,7 @@ func (api *Api) chunkPostHandler(w http.ResponseWriter, r *http.Request, up chun
 		if err != nil {
 			status, msg := stampError(err)
 			api.log().Debug("chunk stamping failed", "chunk_address", up.addr, "batch_id", hex.EncodeToString(up.batchID), "error", err)
+			api.log().Error(nil, "chunk stamping failed")
 			jsonhttp.Respond(w, status, msg)
 			return
 		}
@@ -454,6 +455,7 @@ func (api *Api) chunkPostHandler(w http.ResponseWriter, r *http.Request, up chun
 	if err != nil {
 		status, msg := chunkUploadError(err)
 		api.log().Debug("chunk upload failed", "chunk_address", up.addr, "error", err)
+		api.log().Error(nil, "chunk upload failed")
 		jsonhttp.Respond(w, status, msg)
 		return
 	}
