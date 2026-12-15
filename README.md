@@ -19,7 +19,9 @@ Today the envelope:
   (`Swarm-Postage-Batch-Id`), which the envelope stamps itself with the node's
   stamping state (`node.Stamping`); and the stamp reads `GET /stamps`,
   `GET /stamps/{batch_id}` and `GET /stamps/{batch_id}/buckets`, from the same
-  state.
+  state; and the batch writes (buy `POST /stamps/{amount}/{depth}`, top up and
+  dilute), sent with bee's postage contract client through the node's
+  transaction service, so a bought batch is in the same state at once.
 
 ## Bee dependency
 

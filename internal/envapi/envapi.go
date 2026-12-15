@@ -50,6 +50,9 @@ type Api struct {
 	// stamping is the node's stamping state, for uploads the envelope stamps
 	// itself; nil when no node.
 	stamping *node.Stamping
+	// batches sends the batch transactions (buy, topup, dilute); nil
+	// without a node or a chain.
+	batches *batchWrites
 
 	corsAllowedOrigins []string // origins allowed to read the envelope's own routes
 }
@@ -94,6 +97,7 @@ func start(ctx context.Context, b *node.Bee, cfg *viper.Viper) (string, error) {
 	if b != nil {
 		api.chunks = b.RPCService
 		api.stamping = b.Stamping
+		api.batches = newBatchWrites(b.Stamping)
 	}
 	srv := &http.Server{
 		Handler:           api.newRouter(),

@@ -203,6 +203,32 @@ func (api *Api) newRouter() http.Handler {
 		}))
 	}
 
+	// Batch writes: buy, top up and dilute, sent by the envelope through the
+	// node's transaction service (stamps_write.go). Requests bee would
+	// refuse while reading the path or the gas headers go to bee, and so does
+	// everything when the node has no chain. Bee compresses these responses
+	// for clients that accept gzip; so does this.
+	for pattern, route := range map[string]batchRoute{
+		"POST /stamps/{amount}/{depth}":           routeCreate,
+		"PATCH /stamps/topup/{batch_id}/{amount}": routeTopUp,
+		"PATCH /stamps/dilute/{batch_id}/{depth}": routeDilute,
+	} {
+		mux.Handle(pattern, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if api.batches == nil {
+				proxy.ServeHTTP(w, r)
+				return
+			}
+			req, ok := api.batches.parse(r, route)
+			if !ok {
+				proxy.ServeHTTP(w, r)
+				return
+			}
+			handlers.CompressHandler(own(func(w http.ResponseWriter, r *http.Request) {
+				api.serveBatchWrite(w, r, route, req)
+			})).ServeHTTP(w, r)
+		}))
+	}
+
 	// Everything the envelope doesn't serve itself goes to bee's API
 	// unchanged, so the envelope port exposes bee's whole API: method, path,
 	// query, headers and body are forwarded, and bee's status, headers and
