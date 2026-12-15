@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"sync"
 	"testing"
 	"time"
 
@@ -46,6 +47,9 @@ type stampingEnv struct {
 	stamping *node.Stamping
 	owner    []byte // Ethereum address of the signer
 	batch    testBatch
+	// closeIssuers closes the issuer service, which saves dirty issuers to
+	// the store; the test cleanup calls it too.
+	closeIssuers func() error
 }
 
 func newStampingEnv(t *testing.T, b testBatch) *stampingEnv {
@@ -75,7 +79,8 @@ func newStampingEnv(t *testing.T, b testBatch) *stampingEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = issuers.Close() })
+	closeIssuers := sync.OnceValue(issuers.Close)
+	t.Cleanup(func() { _ = closeIssuers() })
 	if err := issuers.Add(postage.NewStampIssuer("test", "", b.id, big.NewInt(1000), b.depth, b.bucketDepth, b.blockNumber, b.immutable)); err != nil {
 		t.Fatal(err)
 	}
@@ -98,8 +103,9 @@ func newStampingEnv(t *testing.T, b testBatch) *stampingEnv {
 			BlockTime:    5 * time.Second,
 			SyncStatus:   func() (bool, error) { return true, nil },
 		},
-		owner: owner,
-		batch: b,
+		owner:        owner,
+		batch:        b,
+		closeIssuers: closeIssuers,
 	}
 }
 

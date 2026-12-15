@@ -129,7 +129,9 @@ func (api *Api) newRouter() http.Handler {
 		return accessLog(noSniffHandler(newCORSHandler(api.corsAllowedOrigins, h)))
 	}
 
-	mux.Handle("/envelope/ping", own(func(w http.ResponseWriter, r *http.Request) {
+	// GET (and HEAD) only: POST /envelope/{address} is bee's stamp signing
+	// route, below. Other methods on this path go to bee, as on its port.
+	mux.Handle("GET /envelope/ping", own(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		fmt.Fprintln(w, "pong")
 	}))
@@ -181,6 +183,22 @@ func (api *Api) newRouter() http.Handler {
 		}
 		handlers.CompressHandler(own(func(w http.ResponseWriter, r *http.Request) {
 			api.socPostHandler(w, r, up)
+		})).ServeHTTP(w, r)
+	}))
+
+	// Stamp signing: POST /envelope/{address} with a batch ID signs a stamp
+	// for the address with the node's stamping state (stamp_sign.go), as bee
+	// does. Requests without a 32-byte hex address and batch ID go to bee.
+	// Bee compresses POST responses for clients that accept gzip; so does
+	// this.
+	mux.Handle("POST /envelope/{address}", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		req, ok := api.inProcessStampSign(r)
+		if !ok {
+			proxy.ServeHTTP(w, r)
+			return
+		}
+		handlers.CompressHandler(own(func(w http.ResponseWriter, r *http.Request) {
+			api.stampSignHandler(w, r, req)
 		})).ServeHTTP(w, r)
 	}))
 

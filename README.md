@@ -26,7 +26,8 @@ Today the envelope:
   `GET /stamps/{batch_id}` and `GET /stamps/{batch_id}/buckets`, from the same
   state; and the batch writes (buy `POST /stamps/{amount}/{depth}`, top up and
   dilute), sent with bee's postage contract client through the node's
-  transaction service, so a bought batch is in the same state at once.
+  transaction service, so a bought batch is in the same state at once; and
+  stamp signing `POST /envelope/{address}`, from the same state.
 
 ## Bee dependency
 

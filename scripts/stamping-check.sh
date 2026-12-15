@@ -4,7 +4,8 @@
 # license that can be found in the LICENSE file.
 #
 # Check the envelope's stamping by hand against a running node: the stamp
-# reads, buying a batch, a chunk upload stamped by the envelope, a top up and
+# reads, buying a batch, a stamp signed by the envelope (POST
+# /envelope/{address}), a chunk upload stamped by the envelope, a top up and
 # a dilute. Each step checks the answer, and that bee's API (the same node's
 # stamping state) agrees with the envelope's. Use it against `make dev-node`
 # (GETH set: dev chain with the real postage contract) or a testnet node; see
@@ -158,7 +159,23 @@ fi
 step "batch $batch"
 [ "$(call GET "$env_url/stamps/$batch")" = 200 ] || die "GET /stamps/$batch: $(cat "$tmp/body")"
 echo "   depth $(field depth), utilization $(field utilization), usable $(field usable), TTL $(field batchTTL)s"
+usable=$(field usable)
 same_stamp
+
+if [ "$usable" = true ]; then
+	step "sign a stamp through the envelope: POST /envelope/{address}, then the same on bee"
+	# A random address: one bucket slot of the batch per run.
+	addr=$(python3 -c 'import os; print(os.urandom(32).hex())')
+	[ "$(call POST "$env_url/envelope/$addr" -H "Swarm-Postage-Batch-Id: $batch")" = 201 ] || die "POST /envelope/$addr: $(cat "$tmp/body")"
+	env_index=$(field index)
+	issuer=$(field issuer)
+	call GET "$bee_url/addresses" >/dev/null
+	[ "$(echo "$issuer" | tr A-F a-f)" = "$(field ethereum | tr A-F a-f)" ] || die "issuer $issuer is not the node's $(field ethereum)"
+	ok "signed: index $env_index, issuer $issuer (the node)"
+	[ "$(call POST "$bee_url/envelope/$addr" -H "Swarm-Postage-Batch-Id: $batch")" = 201 ] || die "bee POST /envelope/$addr: $(cat "$tmp/body")"
+	[ "$(field index)" = "$env_index" ] || die "bee signed index $(field index), the envelope $env_index: two stamping states"
+	ok "bee signs the same address with the same index (one stamping state)"
+fi
 
 if [ "$upload" = auto ]; then
 	call GET "$bee_url/topology" >/dev/null
@@ -216,7 +233,7 @@ fi
 
 if [ -n "$log" ]; then
 	step "requests the envelope served itself (from $log)"
-	grep '"envelope api access"' "$log" | grep -E '"uri"="/(stamps|chunks)' |
+	grep '"envelope api access"' "$log" | grep -E '"uri"="/(stamps|chunks|envelope/[0-9a-f])' |
 		grep -oE '"method"="[A-Z]+"|"uri"="[^"]*"|"status"=[0-9]+' | paste - - - |
 		sed -E 's/"(method|uri|status)"=//g; s/"//g' | sort | uniq -c
 	echo "   (count, method, path, status; requests bee answered are logged as \"api access\")"
