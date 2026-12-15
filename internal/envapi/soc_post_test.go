@@ -245,6 +245,7 @@ func TestSOCPostErrors(t *testing.T) {
 		{"bucket full", full, "", "", nil, true, http.StatusBadRequest, "chunk write error"},
 		{"caller's stamp, unknown batch", usableBatch(), callerStamp, "", invalid(fmt.Errorf("get batch: %w", storage.ErrNotFound)), false, http.StatusBadRequest, "invalid batch id"},
 		{"caller's stamp, wrong signer", usableBatch(), callerStamp, "", invalid(postage.ErrOwnerMismatch), false, http.StatusBadRequest, "chunk write error"},
+		{"batch gone before the push", usableBatch(), callerStamp, "", invalid(fmt.Errorf("%w: batch gone before the push: %w", node.ErrChunkNotPushed, storage.ErrNotFound)), false, http.StatusBadRequest, "invalid batch id"},
 		{"no node took it", usableBatch(), callerStamp, "", failed(node.ChunkErrorUnavailable, pusher.ErrCouldNotSync), false, http.StatusInternalServerError, "could not sync chunk"},
 		{"timeout", usableBatch(), callerStamp, "", failed(node.ChunkErrorInternal, context.DeadlineExceeded), false, http.StatusInternalServerError, "done split failed"},
 	}

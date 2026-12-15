@@ -212,6 +212,9 @@ func TestChunkPostErrors(t *testing.T) {
 		{"wrong signer", ch.Data(), invalid(postage.ErrOwnerMismatch), http.StatusBadRequest, "stamp signature is invalid"},
 		{"wrong bucket", ch.Data(), invalid(postage.ErrBucketMismatch), http.StatusBadRequest, "stamp is invalid"},
 		{"signer not recoverable", ch.Data(), invalid(io.ErrUnexpectedEOF), http.StatusInternalServerError, "chunk write error"},
+		// The batch went between the node's check and the push (bee's own
+		// POST /chunks answers 201 there, for a chunk it never pushed).
+		{"batch gone before the push", ch.Data(), invalid(fmt.Errorf("%w: batch gone before the push: %w", node.ErrChunkNotPushed, storage.ErrNotFound)), http.StatusBadRequest, "invalid batch id"},
 		{"no node took it", ch.Data(), failed(node.ChunkErrorUnavailable, pusher.ErrCouldNotSync), http.StatusInternalServerError, "could not sync chunk"},
 		{"timeout", ch.Data(), failed(node.ChunkErrorInternal, context.DeadlineExceeded), http.StatusInternalServerError, "done split failed"},
 	}
