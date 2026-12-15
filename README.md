@@ -8,6 +8,11 @@ Today the envelope:
 
 - embeds bee through its command hooks (`bee start` plus the envelope's
   flags, subcommands and post-start hook);
+- owns the node's stamping state (`internal/stamping`): bee opens it through
+  the envelope (`cmd.WithOpenStamping`) instead of itself, from the same
+  `<data-dir>/stamperstore` in bee's format, so the data dir still works with
+  plain bee. Bee's own upload routes, still reached through the proxy, stamp
+  with this same state, so every batch's counters are kept once;
 - serves its own API on `--envelope-api-addr` (default `127.0.0.1:1733`,
   loopback only like bee's `--api-addr`; use `0.0.0.0:1733` to listen on all
   interfaces);
@@ -114,5 +119,6 @@ bee's exclusions. Its dependencies still have to be added to `go.mod`.
 |---|---|
 | `cmd/envelope` | `main` and the `cmd` package that builds the command line on top of bee's |
 | `internal/envapi` | the envelope's HTTP API: proxy to bee and in-process routes |
+| `internal/stamping` | opens the node's stamping state (stamper store and stamp issuers) for bee and the envelope |
 | `docs` | how to run and test |
 | `scripts` | `stamping-check.sh`: checks the envelope's stamping by hand against a running node (dev chain or testnet) |

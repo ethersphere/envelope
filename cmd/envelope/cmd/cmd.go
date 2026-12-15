@@ -11,6 +11,7 @@ import (
 
 	beecmd "github.com/ethersphere/bee/v2/cmd/bee/cmd"
 	"github.com/ethersphere/envelope/internal/envapi"
+	"github.com/ethersphere/envelope/internal/stamping"
 )
 
 // NewCommand returns bee's root command with the envelope mounted onto it.
@@ -23,6 +24,7 @@ func NewCommand(opts ...beecmd.Option) (*beecmd.Command, error) {
 		// printconfig lists and validates the same keys as start.
 		beecmd.WithCommandFlags("printconfig", envapi.Flags),
 		beecmd.WithPostNodeStart(envapi.Start),
+		beecmd.WithOpenStamping(stamping.Open),
 	}, opts...)...)
 	if err != nil {
 		return nil, fmt.Errorf("build command: %w", err)

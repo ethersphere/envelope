@@ -29,7 +29,8 @@
 #   DILUTE    1: dilute the batch by one depth (default 0: skip)
 #   YES       1: don't ask before each transaction
 #   WAIT      seconds to wait for the chain listener (default 600)
-#   NODE_LOG  the node's log (debug level): when set, lists the requests the
+#   NODE_LOG  the node's log (debug level): when set, checks the envelope
+#             opened the node's stamping state, and lists the requests the
 #             envelope served itself ("envelope api access")
 #
 # Needs curl and python3.
@@ -116,6 +117,10 @@ EOF
 step "envelope at $env_url, bee at $bee_url"
 [ "$(curl -s "$env_url/envelope/ping")" = pong ] || die "the envelope doesn't answer /envelope/ping"
 ok "envelope answers"
+if [ -n "$log" ]; then
+	grep -q '"envelope opened the stamping state"' "$log" || die "$log has no \"envelope opened the stamping state\": bee opened the stamping state itself"
+	ok "the envelope opened the node's stamping state (log)"
+fi
 
 step "stamp reads: GET /stamps on both ports"
 [ "$(call GET "$env_url/stamps")" = 200 ] || die "GET /stamps: $(cat "$tmp/body")"
