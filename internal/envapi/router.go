@@ -202,14 +202,18 @@ func (api *Api) newRouter() http.Handler {
 		})).ServeHTTP(w, r)
 	}))
 
-	// Stamp reads: the node's batches, one batch, and a batch's bucket
-	// counts, served from the node's stamping state (stamps.go). Other
-	// methods, HEAD and malformed batch IDs go to bee. Bee compresses these
-	// responses for clients that accept gzip; so does this.
+	// Stamp and batch reads and the label update: the node's batches, one
+	// batch, a batch's bucket counts and label, and every batch in the batch
+	// store, served from the node's stamping state (stamps.go, batches.go).
+	// Other methods, HEAD and malformed batch IDs go to bee. Bee compresses
+	// these responses for clients that accept gzip; so does this.
 	for pattern, h := range map[string]http.HandlerFunc{
 		"GET /stamps":                    api.stampsHandler,
 		"GET /stamps/{batch_id}":         api.stampHandler,
 		"GET /stamps/{batch_id}/buckets": api.stampBucketsHandler,
+		"PATCH /stamps/{batch_id}":       api.stampLabelHandler,
+		"GET /batches":                   api.batchesHandler,
+		"GET /batches/{batch_id}":        api.batchHandler,
 	} {
 		served := handlers.CompressHandler(own(h))
 		mux.Handle(pattern, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

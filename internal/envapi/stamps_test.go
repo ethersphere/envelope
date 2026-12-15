@@ -260,8 +260,8 @@ func TestStampsUnavailable(t *testing.T) {
 	})
 }
 
-// TestStampsFallBackToBee checks the /stamps requests the envelope leaves to
-// bee: other methods, HEAD, malformed batch IDs, other paths, and no node.
+// TestStampsFallBackToBee checks the /stamps and /batches requests the
+// envelope leaves to bee: other methods, HEAD, malformed batch IDs, other paths, and no node.
 func TestStampsFallBackToBee(t *testing.T) {
 	e := newStampingEnv(t, usableBatch())
 	id := hex.EncodeToString(usableBatch().id)
@@ -272,7 +272,10 @@ func TestStampsFallBackToBee(t *testing.T) {
 	}{
 		{"head", http.MethodHead, "/stamps", false},
 		{"buy", http.MethodPost, "/stamps/1000/20", false},
-		{"label", http.MethodPatch, "/stamps/" + id, false},
+		{"label, id not hex", http.MethodPatch, "/stamps/zz", false},
+		{"batches, head", http.MethodHead, "/batches", false},
+		{"batch, id too short", http.MethodGet, "/batches/" + id[2:], false},
+		{"batches, no node", http.MethodGet, "/batches", true},
 		{"top up", http.MethodPatch, "/stamps/topup/" + id + "/10", false},
 		{"id not hex", http.MethodGet, "/stamps/zz", false},
 		{"id too short", http.MethodGet, "/stamps/" + id[2:], false},
@@ -296,8 +299,9 @@ func TestStampsFallBackToBee(t *testing.T) {
 	}
 }
 
-// FuzzStampsServedInProcess checks that the envelope only serves /stamps
-// reads for a GET with a batch ID of 32 bytes of hex, or none.
+// FuzzStampsServedInProcess checks that the envelope only serves /stamps and
+// /batches requests for a GET or a PATCH (the label update) with a batch ID
+// of 32 bytes of hex, or none.
 func FuzzStampsServedInProcess(f *testing.F) {
 	id := hex.EncodeToString(usableBatch().id)
 	f.Add(http.MethodGet, "")
@@ -309,6 +313,8 @@ func FuzzStampsServedInProcess(f *testing.F) {
 	f.Add(http.MethodGet, "0x"+id[2:])
 	f.Add(http.MethodHead, id)
 	f.Add(http.MethodPatch, id)
+	f.Add(http.MethodPatch, "zz")
+	f.Add(http.MethodPost, id)
 
 	api := &Api{stamping: &node.Stamping{}}
 	f.Fuzz(func(t *testing.T, method, batchID string) {
@@ -318,7 +324,7 @@ func FuzzStampsServedInProcess(f *testing.F) {
 		if !api.stampsServedInProcess(r) {
 			return
 		}
-		if method != http.MethodGet {
+		if method != http.MethodGet && method != http.MethodPatch {
 			t.Fatalf("served a %q request", method)
 		}
 		if batchID == "" {

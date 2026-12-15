@@ -62,11 +62,12 @@ type bucketCounts struct {
 	Collisions uint32 `json:"collisions"`
 }
 
-// stampsServedInProcess reports whether a /stamps read request is one the
-// envelope serves itself: a GET (not a HEAD, which bee refuses) with the
-// node's stamping state, and, for the routes with a batch ID, a valid one.
+// stampsServedInProcess reports whether a /stamps or /batches request is one
+// the envelope serves itself: a GET (not a HEAD, which bee refuses) or the
+// label PATCH, with the node's stamping state, and, for the routes with a
+// batch ID, a valid one.
 func (api *Api) stampsServedInProcess(r *http.Request) bool {
-	if r.Method != http.MethodGet || api.stamping == nil {
+	if (r.Method != http.MethodGet && r.Method != http.MethodPatch) || api.stamping == nil {
 		return false
 	}
 	if id := r.PathValue("batch_id"); id != "" {

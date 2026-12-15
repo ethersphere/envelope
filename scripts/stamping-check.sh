@@ -4,7 +4,7 @@
 # license that can be found in the LICENSE file.
 #
 # Check the envelope's stamping by hand against a running node: the stamp
-# reads, buying a batch, a stamp signed by the envelope (POST
+# reads, buying a batch, its label and /batches, a stamp signed by the envelope (POST
 # /envelope/{address}), a chunk upload stamped by the envelope, a top up and
 # a dilute. Each step checks the answer, and that bee's API (the same node's
 # stamping state) agrees with the envelope's. Use it against `make dev-node`
@@ -160,7 +160,24 @@ step "batch $batch"
 [ "$(call GET "$env_url/stamps/$batch")" = 200 ] || die "GET /stamps/$batch: $(cat "$tmp/body")"
 echo "   depth $(field depth), utilization $(field utilization), usable $(field usable), TTL $(field batchTTL)s"
 usable=$(field usable)
+old_label=$(field label)
 same_stamp
+
+step "label the batch through the envelope: PATCH /stamps/$batch"
+new_label="stamping-check $(date +%s)"
+[ "$(call PATCH "$env_url/stamps/$batch" -H "Content-Type: application/json" --data "{\"label\":\"$new_label\"}")" = 200 ] || die "PATCH /stamps/$batch: $(cat "$tmp/body")"
+call GET "$bee_url/stamps/$batch" >/dev/null
+[ "$(field label)" = "$new_label" ] || die "bee gives label \"$(field label)\", want \"$new_label\""
+ok "bee gives the new label (one stamping state)"
+if [ -n "$old_label" ]; then
+	[ "$(call PATCH "$env_url/stamps/$batch" -H "Content-Type: application/json" --data "$(python3 -c 'import json,sys; print(json.dumps({"label": sys.argv[1]}))' "$old_label")")" = 200 ] || die "PATCH back to \"$old_label\": $(cat "$tmp/body")"
+	ok "label set back to \"$old_label\""
+fi
+[ "$(call GET "$env_url/batches/$batch")" = 200 ] || die "GET /batches/$batch: $(cat "$tmp/body")"
+cp "$tmp/body" "$tmp/env-batch"
+call GET "$bee_url/batches/$batch" >/dev/null
+python3 -c 'import json,sys; a,b=(json.load(open(f)) for f in sys.argv[1:]); a.pop("batchTTL"); b.pop("batchTTL"); sys.exit(a!=b)' "$tmp/env-batch" "$tmp/body" || die "GET /batches/$batch differs: envelope $(cat "$tmp/env-batch"), bee $(cat "$tmp/body")"
+ok "GET /batches/$batch agrees on both ports"
 
 if [ "$usable" = true ]; then
 	step "sign a stamp through the envelope: POST /envelope/{address}, then the same on bee"
@@ -233,7 +250,7 @@ fi
 
 if [ -n "$log" ]; then
 	step "requests the envelope served itself (from $log)"
-	grep '"envelope api access"' "$log" | grep -E '"uri"="/(stamps|chunks|envelope/[0-9a-f])' |
+	grep '"envelope api access"' "$log" | grep -E '"uri"="/(stamps|batches|chunks|envelope/[0-9a-f])' |
 		grep -oE '"method"="[A-Z]+"|"uri"="[^"]*"|"status"=[0-9]+' | paste - - - |
 		sed -E 's/"(method|uri|status)"=//g; s/"//g' | sort | uniq -c
 	echo "   (count, method, path, status; requests bee answered are logged as \"api access\")"

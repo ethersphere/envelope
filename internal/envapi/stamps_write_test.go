@@ -353,7 +353,7 @@ func TestBatchWritesFallBackToBee(t *testing.T) {
 		{"topup bad amount", http.MethodPatch, "/stamps/topup/" + hexID + "/-1", nil},
 		{"dilute bad batch id", http.MethodPatch, "/stamps/dilute/zz/21", nil},
 		{"dilute depth zero", http.MethodPatch, "/stamps/dilute/" + hexID + "/0", nil},
-		{"label update", http.MethodPatch, "/stamps/" + hexID + "?label=x", nil},
+		{"label update, short batch id", http.MethodPatch, "/stamps/abcd", nil},
 		{"topup with POST", http.MethodPost, "/stamps/topup/" + hexID + "/10", nil},
 	}
 	for _, tc := range tests {
