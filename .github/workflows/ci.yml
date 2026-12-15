@@ -91,8 +91,9 @@ jobs:
 
   # Start an isolated node and run the conformance suite against bee's API and
   # against the envelope API. The node has no peers; a geth dev chain and a
-  # generated postage snapshot give it a batch, so the upload tests run too
-  # (see test/conformance/run.sh).
+  # generated postage snapshot give it a batch, so the upload tests run too,
+  # and the real postage contract on that chain and a funded node account let
+  # the batch write tests buy, top up and dilute (see test/conformance/run.sh).
   conformance:
     name: Conformance
     runs-on: ubuntu-latest

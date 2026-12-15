@@ -12,13 +12,16 @@
 # By default the node is ultra-light with no bootnode: no peers, no chain, no
 # stamps, so the tests that upload skip.
 #
-# With GETH set to a geth binary, the node also gets a postage batch, and the
-# tests that upload run too. The script starts a geth dev chain, deploys a
-# stub contract that answers every call with zeros (not paused, no stake, no
-# balance), and starts a light node on a made-up network that uses the stub as
-# its token, postage and staking contract. The batch comes from a postage
-# snapshot written by ./gensnap for this node's key, so the node owns it and
-# it never expires. Nothing leaves the machine: no real chain, funds or keys.
+# With GETH set to a geth binary, the node also gets a postage batch and a
+# funded account, and the tests that upload and buy batches run too. The
+# script starts a geth dev chain, deploys the real BZZ token and PostageStamp
+# contract with ./devchain (bee's testnet bytecode), funds the node's address
+# with ETH and BZZ, deploys a stub contract that answers every call with
+# zeros (no stake) for staking, and starts a light node on a made-up network
+# that uses them. The upload batch comes from a postage snapshot written by
+# ./gensnap for this node's key, so the node owns it and it never expires; it
+# is not on the contract, so only uploads use it. Nothing leaves the
+# machine: no real chain, funds or keys.
 #
 # The node lists one CORS origin (CORS_ALLOWED_ORIGIN, default
 # https://allowed.example), which the CORS tests use through
@@ -132,10 +135,17 @@ if [ -n "$geth" ]; then
 	echo "stub contract: $stub"
 
 	"$bin" init --data-dir "$workdir/data" --password "$password" >/dev/null
+	contracts=$(go run ./test/conformance/devchain -rpc "http://$geth_addr" \
+		-data-dir "$workdir/data" -password "$password")
+	token=$(echo "$contracts" | sed -n 1p)
+	postage=$(echo "$contracts" | sed -n 2p)
+	echo "token contract: $token"
+	echo "postage contract: $postage"
 	batch=$(go run ./test/conformance/gensnap -data-dir "$workdir/data" -password "$password" \
-		-contract "$stub" -start-block 1 -out "$workdir/snapshot.ndjson")
+		-contract "$postage" -start-block 1 -out "$workdir/snapshot.ndjson")
 	echo "batch: $batch"
 	export BEE_BATCH_ID=$batch
+	export BEE_CHAIN_WRITES=1
 	chain_at_snapshot() { [ "$(block)" -ge "$snapshot_block" ]; }
 	wait_for 60 "block $snapshot_block" chain_at_snapshot
 
@@ -143,8 +153,9 @@ if [ -n "$geth" ]; then
 		--node-mode light --swap-enable=false
 		--mainnet=false --network-id 4020
 		--blockchain-rpc-endpoint "http://$geth_addr"
-		--bzz-token-address "$stub" --staking-address "$stub"
-		--postage-stamp-address "$stub" --postage-stamp-start-block 1
+		--block-time 1
+		--bzz-token-address "$token" --staking-address "$stub"
+		--postage-stamp-address "$postage" --postage-stamp-start-block 1
 		--postage-snapshot-file "$workdir/snapshot.ndjson"
 	)
 fi
