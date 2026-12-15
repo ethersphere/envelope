@@ -96,7 +96,10 @@ func stampEnv(t *testing.T, chunks *fakeChunks, st *node.Stamping) (string, *fak
 	beeSrv := httptest.NewServer(bee)
 	t.Cleanup(beeSrv.Close)
 	beeURL, _ := url.Parse(beeSrv.URL)
-	api := &Api{beeURL: beeURL, chunks: chunks, stamping: st}
+	api := &Api{beeURL: beeURL, stamping: st}
+	if chunks != nil { // a nil *fakeChunks must mean no node, not a nil service
+		api.chunks = chunks
+	}
 	env := httptest.NewServer(api.newRouter())
 	t.Cleanup(env.Close)
 	return env.URL, bee

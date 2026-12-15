@@ -11,6 +11,7 @@ Checked against envelope `main` (2026-12-11) and bee `cli-embedding-poc` @ `b672
 - **Endpoints served by the envelope itself** instead of bee's HTTP API. Today:
   - `GET /chunks/{address}`, which goes straight into the node through bee's `node.RPCService`;
   - `POST /chunks` with no tag and either a stamp the client signed (`Swarm-Postage-Stamp`) or a batch ID (`Swarm-Postage-Batch-Id`), pushed through `node.RPCService` (`UploadChunk`, per the Chunk RPC SWIP). With a batch ID the envelope stamps the chunk itself, with the node's stamping state (`node.Stamping`: the same issuers and stamp store bee uses, so bucket counters are kept once). Tagged uploads, both headers at once and bodies that aren't a chunk still go to bee;
+  - `POST /soc/{owner}/{id}` as a direct upload (no tag, no pin, not deferred) with a caller's stamp or a batch ID and a validly signed SOC, the same way. Everything else, including every malformed request, still goes to bee;
   - `/envelope/ping`.
 - **One extra command,** `envelope-info`.
 
@@ -78,9 +79,10 @@ What the envelope tests cover:
 | `TestChunkGetDirect` | In-process `GET /chunks/{address}`: found, not found, no peers, bad address |
 | `TestChunkPostInProcess`, `TestChunkPostFallsBackToBee`, `TestChunkPostErrors`, `TestChunkPostGzip`, `TestChunkPostCrossOrigin` | In-process `POST /chunks`: CAC and SOC pushed with the caller's stamp and bee's 201 response; what goes to bee instead (with its whole body); bee's status and message per failure; gzip; cross-origin rejection and CORS headers |
 | `TestChunkPostStampedByEnvelope`, `TestChunkPostSOCStampedByEnvelope`, `TestChunkPostStampErrors`, `TestChunkPostBatchFull`, `TestChunkPostBatchFallsBackToBee` | `POST /chunks` with a batch ID, stamped by the envelope with bee's stamping code: a valid stamp of the batch, the same index when a CAC or SOC is uploaded again; bee's status and message for an unknown, too new or off-chain batch and a full bucket; what still goes to bee |
+| `TestSOCPostInProcess`, `TestSOCPostStampReused`, `TestSOCPostFallsBackToBee`, `TestSOCPostErrors` | In-process `POST /soc`: with a caller's stamp or a batch ID; the same index when the SOC is uploaded again, through `/soc` or `/chunks`; what goes to bee instead (with its whole body); bee's status and message per failure, which differ from `/chunks` for some |
 | `TestBeeUnavailableLogged`, `TestBeeClosedConnection` | 502 when bee's API is down; when a bee handler fails without answering, a 502 that says so, and how often the request reaches bee (at most twice for a GET, once for a POST) |
 | `TestOwnRoutesAccessLogged` | Requests the envelope serves itself are access-logged ("envelope api access"); proxied ones are left to bee's log |
-| `FuzzInProcessUpload`, `FuzzChunkAddress`, `FuzzOrigin` | Fuzz targets for the code that reads untrusted input; their seeds run with `make test`, `make fuzz` fuzzes them |
+| `FuzzInProcessUpload`, `FuzzInProcessSOCUpload`, `FuzzChunkAddress`, `FuzzOrigin` | Fuzz targets for the code that reads untrusted input; their seeds run with `make test`, `make fuzz` fuzzes them |
 | `TestParseVerbosity` and others | Logging levels |
 
 ## 4. Run one isolated node

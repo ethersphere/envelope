@@ -15,6 +15,9 @@ import (
 	"github.com/ethersphere/bee/v2/pkg/swarm"
 )
 
+// msgChunkWriteError is bee's message when it can't write an uploaded chunk.
+const msgChunkWriteError = "chunk write error"
+
 var (
 	// errBatchUnusable is returned for a batch the node has an issuer for but
 	// that isn't on chain, or not long enough to be used.
@@ -86,6 +89,6 @@ func stampError(err error) (int, string) {
 	case errors.Is(err, errStamperSetup):
 		return http.StatusBadRequest, "get putter failed"
 	default:
-		return http.StatusInternalServerError, "chunk write error"
+		return http.StatusInternalServerError, msgChunkWriteError
 	}
 }

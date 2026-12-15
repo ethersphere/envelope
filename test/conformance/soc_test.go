@@ -143,6 +143,84 @@ func TestSOCErrors(t *testing.T) {
 	}
 }
 
+// TestSOCDirectUpload checks POST /soc without a tag, pin or deferred mode:
+// the node stamps the SOC with BEE_BATCH_ID and pushes it directly. The node
+// must be able to push (see canPush). The second upload of the same SOC reuses
+// its stamp index.
+func TestSOCDirectUpload(t *testing.T) {
+	t.Parallel()
+	base := target(t)
+	b := batch(t)
+	canPush(t, base.String())
+	s := newTestSOC(t, "conformance direct soc "+base.Host)
+
+	for range 2 {
+		resp := do(t, base, request{
+			method: http.MethodPost,
+			path:   s.path() + "?sig=" + s.sig,
+			header: map[string]string{"Swarm-Postage-Batch-Id": b},
+			body:   string(s.wrapped.Data()),
+		})
+		if resp.status != http.StatusCreated {
+			t.Fatalf("POST /soc: status %d, body %s", resp.status, resp.body)
+		}
+		var r struct {
+			Reference string `json:"reference"`
+		}
+		if err := json.Unmarshal([]byte(resp.body), &r); err != nil || r.Reference != s.chunk.Address().String() {
+			t.Fatalf("POST /soc: body %s, want reference %s", resp.body, s.chunk.Address())
+		}
+		wantHeader(t, resp, "Content-Type", "application/json; charset=utf-8")
+		wantHeader(t, resp, "Access-Control-Expose-Headers", "Swarm-Tag")
+		wantHeader(t, resp, "Swarm-Tag", "")
+	}
+
+	ch := do(t, base, request{path: "/chunks/" + s.chunk.Address().String()})
+	if ch.status != http.StatusOK || ch.body != string(s.chunk.Data()) {
+		t.Fatalf("GET /chunks/<soc>: status %d, %d bytes; want 200 and the SOC data", ch.status, len(ch.body))
+	}
+}
+
+// TestSOCDirectUploadErrors checks the answers to direct POST /soc uploads
+// that fail before anything is pushed. They need no peers; the cases that use
+// the test batch need BEE_BATCH_ID.
+func TestSOCDirectUploadErrors(t *testing.T) {
+	t.Parallel()
+	base := target(t)
+	s := newTestSOC(t, "conformance direct soc errors")
+	other := newTestSOC(t, "conformance direct soc other")
+
+	tests := []struct {
+		name        string
+		batch       func(t *testing.T) string
+		sig, body   string
+		wantStatus  int
+		wantMessage string
+	}{
+		{"unknown batch", func(*testing.T) string { return strings.Repeat("ab", 32) }, s.sig, string(s.wrapped.Data()), http.StatusNotFound, "batch with id not found"},
+		{"signature of other data", batch, other.sig, string(s.wrapped.Data()), http.StatusUnauthorized, "invalid chunk"},
+		{"short body", batch, s.sig, "short", http.StatusBadRequest, "short chunk data"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			resp := do(t, base, request{
+				method: http.MethodPost,
+				path:   s.path() + "?sig=" + tc.sig,
+				header: map[string]string{"Swarm-Postage-Batch-Id": tc.batch(t)},
+				body:   tc.body,
+			})
+			var e apiError
+			if err := json.Unmarshal([]byte(resp.body), &e); err != nil {
+				t.Fatalf("status %d, body %q: %v", resp.status, resp.body, err)
+			}
+			if resp.status != tc.wantStatus || e.Code != tc.wantStatus || e.Message != tc.wantMessage {
+				t.Fatalf("got %d %s, want %d %q", resp.status, resp.body, tc.wantStatus, tc.wantMessage)
+			}
+		})
+	}
+}
+
 // containsToken reports whether a comma-separated header value lists tok.
 func containsToken(values []string, tok string) bool {
 	for _, v := range values {

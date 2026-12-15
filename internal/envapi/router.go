@@ -169,6 +169,21 @@ func (api *Api) newRouter() http.Handler {
 		})).ServeHTTP(w, r)
 	}))
 
+	// SOC write: POST /soc/{owner}/{id} as a direct upload, with a caller's
+	// stamp or a batch ID and a validly signed chunk, is pushed in-process the
+	// same way. Bee gets everything else, as for POST /chunks: deferred,
+	// tagged and pinned uploads, malformed path, signature or body.
+	mux.Handle("POST /soc/{owner}/{id}", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		up, ok := api.inProcessSOCUpload(r)
+		if !ok {
+			proxy.ServeHTTP(w, r)
+			return
+		}
+		handlers.CompressHandler(own(func(w http.ResponseWriter, r *http.Request) {
+			api.socPostHandler(w, r, up)
+		})).ServeHTTP(w, r)
+	}))
+
 	// Everything the envelope doesn't serve itself goes to bee's API
 	// unchanged, so the envelope port exposes bee's whole API: method, path,
 	// query, headers and body are forwarded, and bee's status, headers and
@@ -262,9 +277,30 @@ func (api *Api) inProcessUpload(r *http.Request) (chunkUpload, bool) {
 	if _, ok := r.Header[beeapi.SwarmTagHeader]; ok {
 		return chunkUpload{}, false
 	}
+	up, ok := api.uploadStamp(r)
+	if !ok {
+		return chunkUpload{}, false
+	}
+	// Whatever happens next, bee must be able to read the body as it came.
+	data, ok := readBody(r, swarm.SocMaxChunkSize)
+	if !ok || len(data) < swarm.SpanSize {
+		return chunkUpload{}, false
+	}
+	addr, err := chunkAddress(data)
+	if err != nil {
+		return chunkUpload{}, false
+	}
+	up.addr, up.data = addr, data
+	return up, true
+}
+
+// uploadStamp reads how an upload the envelope may push itself is stamped:
+// exactly one of a valid serialized stamp in Swarm-Postage-Stamp or a batch ID
+// in Swarm-Postage-Batch-Id, the latter only when the node's stamping state is
+// available. It returns an upload with stamp or batchID set.
+func (api *Api) uploadStamp(r *http.Request) (chunkUpload, bool) {
 	_, hasBatch := r.Header[beeapi.SwarmPostageBatchIdHeader]
 	_, hasStamp := r.Header[beeapi.SwarmPostageStampHeader]
-	var up chunkUpload
 	switch {
 	case hasStamp && !hasBatch:
 		stamp, err := hex.DecodeString(r.Header.Get(beeapi.SwarmPostageStampHeader))
@@ -274,35 +310,35 @@ func (api *Api) inProcessUpload(r *http.Request) (chunkUpload, bool) {
 		if err := new(postage.Stamp).UnmarshalBinary(stamp); err != nil {
 			return chunkUpload{}, false
 		}
-		up.stamp = stamp
+		return chunkUpload{stamp: stamp}, true
 	case hasBatch && !hasStamp && api.stamping != nil:
 		batchID, err := hex.DecodeString(r.Header.Get(beeapi.SwarmPostageBatchIdHeader))
 		if err != nil || len(batchID) == 0 {
 			return chunkUpload{}, false
 		}
-		up.batchID = batchID
+		return chunkUpload{batchID: batchID}, true
 	default:
 		return chunkUpload{}, false
 	}
-	if r.ContentLength > swarm.SocMaxChunkSize {
-		return chunkUpload{}, false
-	}
+}
 
-	data, err := io.ReadAll(io.LimitReader(r.Body, swarm.SocMaxChunkSize+1))
-	// Whatever happens next, bee must be able to read the body as it came.
+// readBody reads up to limit bytes of the request body and puts them back in
+// front of the rest, so bee can still read the body as it came if the
+// envelope leaves the request to it. ok is false if the body is longer than
+// limit or can't be read.
+func readBody(r *http.Request, limit int64) ([]byte, bool) {
+	if r.ContentLength > limit {
+		return nil, false
+	}
+	data, err := io.ReadAll(io.LimitReader(r.Body, limit+1))
 	r.Body = struct {
 		io.Reader
 		io.Closer
 	}{io.MultiReader(bytes.NewReader(data), r.Body), r.Body}
-	if err != nil || len(data) > swarm.SocMaxChunkSize || len(data) < swarm.SpanSize {
-		return chunkUpload{}, false
+	if err != nil || int64(len(data)) > limit {
+		return nil, false
 	}
-	addr, err := chunkAddress(data)
-	if err != nil {
-		return chunkUpload{}, false
-	}
-	up.addr, up.data = addr, data
-	return up, true
+	return data, true
 }
 
 // chunkPostHandler mirrors bee's POST /chunks for a chunk with a caller's
@@ -385,7 +421,7 @@ func chunkUploadError(err error) (int, string) {
 		return http.StatusInternalServerError, "create chunk error"
 	default:
 		// A stamp whose signer can't be recovered: bee fails the write.
-		return http.StatusInternalServerError, "chunk write error"
+		return http.StatusInternalServerError, msgChunkWriteError
 	}
 }
 
