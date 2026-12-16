@@ -164,7 +164,7 @@ func (api *Api) newRouter() http.Handler {
 	// in-process with bee's joiner over the node's RPC service (bytes.go).
 	// Bee gets the rest: ENS names and CIDs, malformed or empty references,
 	// ACT, and download headers it would refuse.
-	mux.Handle("GET /bytes/{address}", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	handleAPI("GET /bytes/{address}", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		req, ok := api.inProcessBytesGet(r)
 		if !ok {
 			proxy.ServeHTTP(w, r)
@@ -172,6 +172,23 @@ func (api *Api) newRouter() http.Handler {
 		}
 		own(func(w http.ResponseWriter, r *http.Request) {
 			api.bytesGetHandler(w, r, req)
+		}).ServeHTTP(w, r)
+	}))
+
+	// Website and collection read: GET and HEAD /bzz/{address}/{path} for a
+	// hex reference read the manifest, follow a feed manifest, look the path
+	// up and join the entry in-process, over the node's RPC service (bzz.go).
+	// Bee gets the rest, as for /bytes. /bzz/{address} without a trailing
+	// slash is bee's permanent redirect to the URL with one.
+	handleAPI("GET /bzz/{address}", own(bzzRedirectHandler))
+	handleAPI("GET /bzz/{address}/{path...}", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		req, ok := api.inProcessDownload(r)
+		if !ok {
+			proxy.ServeHTTP(w, r)
+			return
+		}
+		own(func(w http.ResponseWriter, r *http.Request) {
+			api.bzzGetHandler(w, r, req)
 		}).ServeHTTP(w, r)
 	}))
 
@@ -300,7 +317,28 @@ func (api *Api) newRouter() http.Handler {
 	// body come back as they are. Websocket upgrades are forwarded too.
 	mux.Handle("/", proxy)
 
-	return mux
+	// Bee serves a <cid>.swarm.localhost host as a website, whatever the
+	// path: its subdomain route comes before /chunks, /bytes, /bzz and the
+	// rest. Such requests go to bee whole, so no route of the envelope's
+	// answers them instead.
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if isSubdomainHost(r.Host) {
+			proxy.ServeHTTP(w, r)
+			return
+		}
+		mux.ServeHTTP(w, r)
+	})
+}
+
+// isSubdomainHost reports whether host, with or without a port, is one bee
+// serves as a website: anything ending in .swarm.localhost. It errs on the
+// side of yes (case and port ignored): a request sent to bee gets bee's own
+// answer either way.
+func isSubdomainHost(host string) bool {
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	return strings.HasSuffix(strings.ToLower(host), ".swarm.localhost")
 }
 
 // proxiedChunkHeaders are request headers that change how bee serves
