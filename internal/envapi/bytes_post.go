@@ -315,6 +315,12 @@ func (p *pushPutter) Put(_ context.Context, ch swarm.Chunk) error {
 	if err != nil {
 		return err
 	}
+	return p.push(ch, st)
+}
+
+// push pushes ch with st in the background, as Put does once it has stamped
+// the chunk.
+func (p *pushPutter) push(ch swarm.Chunk, st *postage.Stamp) error {
 	b, err := st.MarshalBinary()
 	if err != nil {
 		return fmt.Errorf("marshal stamp: %w", err)

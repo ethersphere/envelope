@@ -229,6 +229,30 @@ func (api *Api) newRouter() http.Handler {
 		})).ServeHTTP(w, r)
 	}))
 
+	// Stewardship: GET /stewardship/{address} for a hex reference answers
+	// with the node's own check, which asks the network only, never the local
+	// store; PUT with a batch ID re-uploads the content: every chunk under
+	// the reference is stamped with the node's stamping state and pushed
+	// through the node's RPC service (stewardship.go). Bee gets other
+	// methods, ENS names and CIDs, and headers it would refuse. Bee
+	// compresses these responses for clients that accept gzip; so does this.
+	stewardship := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		req, ok := api.inProcessStewardship(r)
+		if !ok {
+			proxy.ServeHTTP(w, r)
+			return
+		}
+		handlers.CompressHandler(own(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == http.MethodPut {
+				api.stewardshipPutHandler(w, r, req)
+				return
+			}
+			api.stewardshipGetHandler(w, r, req)
+		})).ServeHTTP(w, r)
+	})
+	handleAPI("GET /stewardship/{address}", stewardship)
+	handleAPI("PUT /stewardship/{address}", stewardship)
+
 	// Stamp signing: POST /envelope/{address} with a batch ID signs a stamp
 	// for the address with the node's stamping state (stamp_sign.go), as bee
 	// does. Requests without a 32-byte hex address and batch ID go to bee.

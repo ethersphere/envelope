@@ -59,6 +59,9 @@ type Api struct {
 	// uploads is the node's upload store and tags, for deferred and pinned
 	// uploads; nil when no node.
 	uploads node.Uploads
+	// stewardship is the node's network retrievability check, for
+	// GET /stewardship; nil when no node.
+	stewardship node.Stewardship
 	// batches sends the batch transactions (buy, topup, dilute); nil
 	// without a node or a chain.
 	batches *batchWrites
@@ -133,6 +136,7 @@ func (s *Server) start(ctx context.Context, b *node.Bee, cfg *viper.Viper) (stri
 		api.chunks = b.RPCService
 		api.stamping = b.Stamping
 		api.uploads = b.Uploads
+		api.stewardship = b.Stewardship
 		api.batches = newBatchWrites(b.Stamping)
 	}
 	srv := &http.Server{
