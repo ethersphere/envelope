@@ -1,6 +1,6 @@
 # Envelope: how to run it and how to test it
 
-Checked against envelope `main` @ `15e4b4a` (2026-12-15) and bee `cli-embedding-poc` @ `d24499b21`.
+Checked against envelope `main` @ `15e4b4a` (2026-12-15) and bee `cli-embedding-poc` @ `61eb61c5f`.
 
 ## What the envelope is
 
@@ -80,6 +80,7 @@ What the bee tests check for the envelope, besides `Get`/`Put` themselves:
 
 | Bee test | Checks |
 |---|---|
+| `TestRPCServiceEndToEnd` (`pkg/node`) | The SWIP's test case 1 through bee's real upload and download path: two nodes with bee's storer, pusher, pushsync, retrieval and stamp check, connected in memory (`streamtest`; topology, accounting and pricing are bee's mocks). A CAC and a SOC are put with a receipt signed by the peer that stored them, or by the node itself when it has no peers, and `Get` returns them unchanged |
 | `TestRPCServiceUploadChunkBatchUsable` (`pkg/node`) | `Put` refuses a batch under 10 blocks old, one starting after the chain head, and an expired one (value at or below the total payout) with `INVALID` and pushes nothing; a batch 10 blocks old is pushed |
 | `TestRPCServiceUploadChunkPushErrors`, case "batch gone before the push" (`pkg/node`) | A batch that goes between the check and the push gives `INVALID`, not `INTERNAL` |
 | `TestRPCServiceUploadChunkReceiptOutsideRadius` (`pkg/node`) | With bee's real storer and pusher: receipts only from outside the chunk's neighborhood fail with `UNAVAILABLE` (`ErrCouldNotSync`) after bee's retries; a later receipt from inside it succeeds |
