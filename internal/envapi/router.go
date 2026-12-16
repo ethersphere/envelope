@@ -314,6 +314,37 @@ func (api *Api) newRouter() http.Handler {
 	handleAPI("DELETE /tags/{id}", tag)
 	handleAPI("PATCH /tags/{id}", tag)
 
+	// Grantee lists: POST /grantee and PATCH /grantee/{address} with a
+	// batch ID create and update the node's ACT grantee list with the node's
+	// access control, stamping the chunks with the node's stamping state and
+	// pushing or storing them as POST /bytes does; GET /grantee/{address}
+	// lists the grantees (grantee.go). Bee gets bodiless writes, headers it
+	// would refuse and Swarm-Cache: false.
+	grantee := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			req, ok := api.inProcessGranteeGet(r)
+			if !ok {
+				proxy.ServeHTTP(w, r)
+				return
+			}
+			handlers.CompressHandler(own(func(w http.ResponseWriter, r *http.Request) {
+				api.granteeGetHandler(w, r, req)
+			})).ServeHTTP(w, r)
+			return
+		}
+		req, ok := api.inProcessGranteeWrite(r)
+		if !ok {
+			proxy.ServeHTTP(w, r)
+			return
+		}
+		handlers.CompressHandler(own(func(w http.ResponseWriter, r *http.Request) {
+			api.granteeWriteHandler(w, r, req)
+		})).ServeHTTP(w, r)
+	})
+	handleAPI("POST /grantee", grantee)
+	handleAPI("GET /grantee/{address}", grantee)
+	handleAPI("PATCH /grantee/{address}", grantee)
+
 	// Stamp signing: POST /envelope/{address} with a batch ID signs a stamp
 	// for the address with the node's stamping state (stamp_sign.go), as bee
 	// does. Requests without a 32-byte hex address and batch ID go to bee.

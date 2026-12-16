@@ -4,7 +4,7 @@
 
 // Package envapi is the envelope's HTTP API. It serves bee's whole API on
 // its own port: the routes it has ported (chunk, SOC and data reads and
-// uploads, ACT on /bytes, stewardship, tags, stamp signing, the stamp and batch reads and
+// uploads, ACT on /bytes, grantee lists, stewardship, tags, stamp signing, the stamp and batch reads and
 // writes) in-process, with the embedded node's services and stamping state,
 // and every other request by forwarding it to bee's API unchanged.
 package envapi
