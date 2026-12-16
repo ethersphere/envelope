@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -24,20 +25,25 @@ import (
 // inProcessSOCUpload, which reads the path, the sig query, the headers and the
 // body of every SOC upload before bee sees them. Whatever it decides, bee must
 // still be able to read the body as it came. When it takes the upload, it must
-// be a direct upload with one stamp source, and a valid SOC at the address
-// bee computes from the path.
+// have one stamp source, headers that parse as bee parses them, be stored
+// exactly when bee stores it (deferred or pinned, where deferred is the
+// header's value or, without it, a tag above 0), and be a valid SOC at the
+// address bee computes from the path.
 func FuzzInProcessSOCUpload(f *testing.F) {
 	s := newTestSOC(f, "fuzz soc payload")
 	batch := strings.Repeat("ab", 32)
 	long := make([]byte, swarm.ChunkWithSpanSize+1)
 
 	// owner, id, sig, batch ID, deferred value, send deferred, tag, pin, body
+	// (a tag is sent as "1", a pin as "true")
 	f.Add(s.owner, s.id, s.sig, batch, "", false, false, false, s.body)            // taken
 	f.Add(s.owner, s.id, s.sig, batch, "false", true, false, false, s.body)        // deferred false: taken
-	f.Add(s.owner, s.id, s.sig, batch, "true", true, false, false, s.body)         // deferred: bee's
+	f.Add(s.owner, s.id, s.sig, batch, "true", true, false, false, s.body)         // deferred: stored
 	f.Add(s.owner, s.id, s.sig, batch, "x", true, false, false, s.body)            // deferred not a bool
-	f.Add(s.owner, s.id, s.sig, batch, "", false, true, false, s.body)             // tag
-	f.Add(s.owner, s.id, s.sig, batch, "", false, false, true, s.body)             // pin
+	f.Add(s.owner, s.id, s.sig, batch, "", false, true, false, s.body)             // tag: stored
+	f.Add(s.owner, s.id, s.sig, batch, "false", true, true, false, s.body)         // tag, deferred false: direct
+	f.Add(s.owner, s.id, s.sig, batch, "", false, false, true, s.body)             // pin: stored
+	f.Add(s.owner, s.id, s.sig, batch, "false", true, false, true, s.body)         // pin, deferred false: stored
 	f.Add(s.owner, s.id, s.sig, "", "", false, false, false, s.body)               // empty batch ID
 	f.Add("zz", s.id, s.sig, batch, "", false, false, false, s.body)               // owner not hex
 	f.Add(s.owner[2:], s.id, s.sig, batch, "", false, false, false, s.body)        // owner short
@@ -49,7 +55,7 @@ func FuzzInProcessSOCUpload(f *testing.F) {
 	f.Add(s.owner, s.id, s.sig, batch, "", false, false, false, long)              // body one byte too long
 	f.Add(s.owner, s.id, s.sig, batch, "", false, false, false, append(s.body, 0)) // body changed
 
-	api := &Api{chunks: &fakeChunks{}, stamping: &node.Stamping{}}
+	api := &Api{chunks: &fakeChunks{}, stamping: &node.Stamping{}, uploads: newUploadStore(f)}
 	f.Fuzz(func(t *testing.T, owner, id, sig, batchHeader, deferred string, sendDeferred, tag, pin bool, body []byte) {
 		if !isValidHeaderValue(batchHeader) || !isValidHeaderValue(deferred) {
 			return
@@ -80,8 +86,20 @@ func FuzzInProcessSOCUpload(f *testing.F) {
 		if !ok {
 			return
 		}
-		if tag || pin || (sendDeferred && deferred != "false" && deferred != "0" && deferred != "f" && deferred != "F" && deferred != "FALSE" && deferred != "False") {
-			t.Fatalf("took an upload that is not direct: tag %v, pin %v, deferred %q", tag, pin, deferred)
+		isDeferred := tag
+		if sendDeferred {
+			d, err := strconv.ParseBool(deferred)
+			if err != nil {
+				t.Fatalf("took an upload with deferred %q, which bee refuses", deferred)
+			}
+			isDeferred = d
+		}
+		var wantTag uint64
+		if tag && (isDeferred || pin) {
+			wantTag = 1
+		}
+		if up.stored != (isDeferred || pin) || up.pin != pin || up.tag != wantTag {
+			t.Fatalf("took tag %t, pin %t, deferred %q (sent %t) as stored %t, pin %t, tag %d", tag, pin, deferred, sendDeferred, up.stored, up.pin, up.tag)
 		}
 		if want, err := hex.DecodeString(batchHeader); err != nil || !bytes.Equal(up.batchID, want) || up.stamp != nil {
 			t.Fatalf("took batch header %q as batch %x, stamp %x", batchHeader, up.batchID, up.stamp)

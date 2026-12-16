@@ -8,7 +8,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"net/http"
-	"strconv"
 
 	beeapi "github.com/ethersphere/bee/v2/pkg/api"
 	"github.com/ethersphere/bee/v2/pkg/cac"
@@ -23,30 +22,42 @@ import (
 )
 
 // inProcessSOCUpload reports whether a POST /soc/{owner}/{id} request is one
-// the envelope pushes itself, and returns it: a node to push with, a direct
-// upload (no Swarm-Tag, no Swarm-Pin, Swarm-Deferred-Upload absent or false),
-// a stamp or batch ID as for POST /chunks (uploadStamp), and a well-formed,
-// validly signed single-owner chunk made of the path, the sig query and the
-// body. Anything else goes to bee, which gives its own answer. It reads the
-// body; when it returns false, the request still carries the whole body.
+// the envelope serves itself, and returns it: Swarm-Tag, Swarm-Pin and
+// Swarm-Deferred-Upload that parse as bee parses them, a stamp or batch ID as
+// for POST /chunks (uploadStamp), and a well-formed, validly signed
+// single-owner chunk made of the path, the sig query and the body. As in
+// bee, Swarm-Deferred-Upload decides whether the upload is deferred, or, when
+// it is absent, a tag above 0 does; a deferred or pinned upload is stored and
+// needs the node's upload store (and its stamping state, for a caller's
+// stamp), under the tag or a new one; a direct one needs the node's RPC
+// service. Anything else goes to bee, which gives its own answer. It reads
+// the body; when it returns false, the request still carries the whole body.
 func (api *Api) inProcessSOCUpload(r *http.Request) (chunkUpload, bool) {
-	if api.chunks == nil {
-		return chunkUpload{}, false
-	}
-	for _, h := range []string{beeapi.SwarmTagHeader, beeapi.SwarmPinHeader} {
-		if _, ok := r.Header[h]; ok {
-			return chunkUpload{}, false
-		}
-	}
-	if _, ok := r.Header[beeapi.SwarmDeferredUploadHeader]; ok {
-		deferred, err := strconv.ParseBool(r.Header.Get(beeapi.SwarmDeferredUploadHeader))
-		if err != nil || deferred {
-			return chunkUpload{}, false
-		}
-	}
-	up, ok := api.uploadStamp(r)
+	tag, _, ok := headerUint(r, beeapi.SwarmTagHeader)
 	if !ok {
 		return chunkUpload{}, false
+	}
+	pin, _, ok := headerBool(r, beeapi.SwarmPinHeader)
+	if !ok {
+		return chunkUpload{}, false
+	}
+	deferred, present, ok := headerBool(r, beeapi.SwarmDeferredUploadHeader)
+	if !ok {
+		return chunkUpload{}, false
+	}
+	if !present {
+		deferred = tag > 0
+	}
+	stored := deferred || pin
+	if stored && api.uploads == nil || !stored && api.chunks == nil {
+		return chunkUpload{}, false
+	}
+	up, ok := api.uploadStamp(r)
+	if !ok || stored && up.stamp != nil && api.stamping == nil {
+		return chunkUpload{}, false
+	}
+	if stored {
+		up.stored, up.pin, up.tag = true, pin, tag
 	}
 
 	owner, err := hex.DecodeString(r.PathValue("owner"))
@@ -84,7 +95,7 @@ func (api *Api) inProcessSOCUpload(r *http.Request) (chunkUpload, bool) {
 }
 
 // socPostHandler mirrors bee's POST /soc/{owner}/{id} for a direct upload
-// with a caller's stamp or a batch ID, but stamps the chunk in the envelope
+// (a stored one goes to storeChunk) with a caller's stamp or a batch ID, but stamps the chunk in the envelope
 // (for a batch ID) and pushes it through the node's RPC service instead of
 // bee's HTTP API: same statuses, messages and response.
 //
@@ -92,6 +103,10 @@ func (api *Api) inProcessSOCUpload(r *http.Request) (chunkUpload, bool) {
 // before the push, so a stamp the network would reject gets 400 here instead
 // of a failed push.
 func (api *Api) socPostHandler(w http.ResponseWriter, r *http.Request, up chunkUpload) {
+	if up.stored {
+		api.storeChunk(w, r, up, socStoredRoute)
+		return
+	}
 	if up.batchID != nil {
 		stamp, err := stampChunk(api.stamping, up.batchID, up.addr, up.data)
 		if err != nil {

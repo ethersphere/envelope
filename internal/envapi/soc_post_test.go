@@ -158,7 +158,9 @@ func TestSOCPostStampReused(t *testing.T) {
 
 // TestSOCPostFallsBackToBee checks that the POST /soc requests the envelope
 // doesn't push itself reach bee with their whole body, and that the node is
-// not asked for them.
+// not asked for them. The envelope here has no upload store, so deferred,
+// tagged and pinned uploads go to bee too (chunk_stored_test.go covers them
+// with one).
 func TestSOCPostFallsBackToBee(t *testing.T) {
 	e := newStampingEnv(t, usableBatch())
 	s := newTestSOC(t, "soc for bee")

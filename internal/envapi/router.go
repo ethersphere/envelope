@@ -175,14 +175,16 @@ func (api *Api) newRouter() http.Handler {
 		}).ServeHTTP(w, r)
 	}))
 
-	// Chunk write: POST /chunks with a chunk and no tag is pushed in-process
-	// through the node's RPC service when it carries either a stamp the
-	// caller signed (Swarm-Postage-Stamp) or a batch ID (Swarm-Postage-Batch-Id),
-	// which the envelope stamps itself with the node's stamping state. Bee gets
-	// everything else: tagged (deferred) uploads, both headers at once,
-	// malformed stamps or batch IDs, and bodies that are not a chunk, so bee
-	// gives its own answer to them. Bee compresses the responses of POST
-	// routes for clients that accept gzip; so does this.
+	// Chunk write: POST /chunks with a chunk and either a stamp the caller
+	// signed (Swarm-Postage-Stamp) or a batch ID (Swarm-Postage-Batch-Id),
+	// which the envelope stamps itself with the node's stamping state, is
+	// served in-process. Without a tag (or with tag 0) it is pushed through
+	// the node's RPC service; with a tag it is put in the node's upload store
+	// under that tag, for its pusher (chunk_stored.go). Bee gets everything
+	// else: both headers at once, malformed stamps, batch IDs or tags, and
+	// bodies that are not a chunk, so bee gives its own answer to them. Bee
+	// compresses the responses of POST routes for clients that accept gzip;
+	// so does this.
 	handleAPI("POST /chunks", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		up, ok := api.inProcessUpload(r)
 		if !ok {
@@ -211,10 +213,11 @@ func (api *Api) newRouter() http.Handler {
 		})).ServeHTTP(w, r)
 	}))
 
-	// SOC write: POST /soc/{owner}/{id} as a direct upload, with a caller's
-	// stamp or a batch ID and a validly signed chunk, is pushed in-process the
-	// same way. Bee gets everything else, as for POST /chunks: deferred,
-	// tagged and pinned uploads, malformed path, signature or body.
+	// SOC write: POST /soc/{owner}/{id} with a caller's stamp or a batch ID
+	// and a validly signed chunk is served in-process the same way: a direct
+	// upload is pushed, a deferred or pinned one is put in the upload store.
+	// Bee gets everything else, as for POST /chunks: malformed headers, path,
+	// signature or body.
 	handleAPI("POST /soc/{owner}/{id}", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		up, ok := api.inProcessSOCUpload(r)
 		if !ok {
@@ -364,30 +367,44 @@ func (api *Api) chunkGetHandler(w http.ResponseWriter, r *http.Request) {
 	_, _ = io.Copy(w, bytes.NewReader(chunk.Data()))
 }
 
-// chunkUpload is a POST /chunks request the envelope pushes itself. It has
-// either a stamp the caller signed or a batch ID to stamp the chunk with.
+// chunkUpload is a POST /chunks or POST /soc request the envelope serves
+// itself. It has either a stamp the caller signed or a batch ID to stamp the
+// chunk with.
 type chunkUpload struct {
 	addr                 swarm.Address
 	data, stamp, batchID []byte
+	// stored is an upload that goes into the node's upload store under a
+	// tag, for its pusher (storeChunk). Otherwise the chunk is pushed with
+	// the RPC service.
+	stored bool
+	pin    bool
+	tag    uint64 // the tag of a stored upload; 0 makes a new one
 }
 
 // inProcessUpload reports whether a POST /chunks request is one the envelope
-// pushes itself, and returns it: a node to push with, no Swarm-Tag, a body
-// that is a chunk, and exactly one of a valid serialized stamp in
-// Swarm-Postage-Stamp or a batch ID in Swarm-Postage-Batch-Id (the latter
-// only when the node's stamping state is available). It reads the body; when
-// it returns false, the request still carries the whole body, for bee.
+// serves itself, and returns it: a body that is a chunk, exactly one of a
+// valid serialized stamp in Swarm-Postage-Stamp or a batch ID in
+// Swarm-Postage-Batch-Id (the latter only when the node's stamping state is
+// available), and a Swarm-Tag that parses as bee parses it. As in bee, a tag
+// above 0 makes it a stored upload, which needs the node's upload store (and
+// its stamping state, for a caller's stamp); otherwise it is direct and needs
+// the node's RPC service. Bee ignores Swarm-Pin and Swarm-Deferred-Upload on
+// this route. It reads the body; when it returns false, the request still
+// carries the whole body, for bee.
 func (api *Api) inProcessUpload(r *http.Request) (chunkUpload, bool) {
-	if api.chunks == nil {
-		return chunkUpload{}, false
-	}
-	if _, ok := r.Header[beeapi.SwarmTagHeader]; ok {
-		return chunkUpload{}, false
-	}
-	up, ok := api.uploadStamp(r)
+	tag, _, ok := headerUint(r, beeapi.SwarmTagHeader)
 	if !ok {
 		return chunkUpload{}, false
 	}
+	stored := tag > 0
+	if stored && api.uploads == nil || !stored && api.chunks == nil {
+		return chunkUpload{}, false
+	}
+	up, ok := api.uploadStamp(r)
+	if !ok || stored && up.stamp != nil && api.stamping == nil {
+		return chunkUpload{}, false
+	}
+	up.stored, up.tag = stored, tag
 	// Whatever happens next, bee must be able to read the body as it came.
 	data, ok := readBody(r, swarm.SocMaxChunkSize)
 	if !ok || len(data) < swarm.SpanSize {
@@ -451,12 +468,16 @@ func readBody(r *http.Request, limit int64) ([]byte, bool) {
 // chunkPostHandler mirrors bee's POST /chunks for a chunk with a caller's
 // stamp or a batch ID, but stamps it in the envelope (for a batch ID) and
 // pushes it through the node's RPC service instead of bee's HTTP API: same
-// statuses, messages and response.
+// statuses, messages and response. A tagged chunk goes to storeChunk.
 //
 // One difference is deliberate: a caller's stamp has its bucket and index
 // checked before the push (as the Chunk RPC SWIP requires), so a stamp the
 // network would reject gets 400 here instead of a failed push.
 func (api *Api) chunkPostHandler(w http.ResponseWriter, r *http.Request, up chunkUpload) {
+	if up.stored {
+		api.storeChunk(w, r, up, chunkStoredRoute)
+		return
+	}
 	if up.batchID != nil {
 		stamp, err := stampChunk(api.stamping, up.batchID, up.addr, up.data)
 		if err != nil {

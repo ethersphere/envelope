@@ -26,6 +26,7 @@ import (
 // at debug level: an operator running at the default verbosity sees them.
 func TestOperatorErrorLogs(t *testing.T) {
 	ch, _ := cac.New([]byte("chunk for the log test"))
+	logSOC := newTestSOC(t, "soc for the log test")
 	unknownID := hex.EncodeToString(bytes.Repeat([]byte{0xcc}, 32))
 	// Distinct chunks, more than the small batch below has slots for.
 	overissue := make([]byte, 5*swarm.ChunkSize)
@@ -55,6 +56,22 @@ func TestOperatorErrorLogs(t *testing.T) {
 			path:   func(*stampingEnv) string { return "/chunks" },
 			body:   ch.Data(),
 			want:   "chunk upload failed",
+		},
+		{
+			name:   "chunk tag",
+			method: http.MethodPost,
+			path:   func(*stampingEnv) string { return "/chunks" },
+			header: map[string]string{"Swarm-Tag": "999", "Swarm-Postage-Stamp": hex.EncodeToString(testStamp(t))},
+			body:   ch.Data(),
+			want:   "get or create tag failed",
+		},
+		{
+			name:   "soc tag",
+			method: http.MethodPost,
+			path:   func(*stampingEnv) string { return logSOC.path() },
+			header: map[string]string{"Swarm-Tag": "999", "Swarm-Postage-Stamp": hex.EncodeToString(testStamp(t))},
+			body:   logSOC.body,
+			want:   "get or create tag failed",
 		},
 		{
 			name:   "bytes tag",

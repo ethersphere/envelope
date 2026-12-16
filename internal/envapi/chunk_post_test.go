@@ -130,6 +130,8 @@ func TestChunkPostInProcess(t *testing.T) {
 
 // TestChunkPostFallsBackToBee checks that the uploads the in-process handler
 // doesn't implement reach bee, and that the node is not asked for them.
+// The envelope here has no upload store, so tagged uploads go to bee too
+// (chunk_stored_test.go covers them with one).
 func TestChunkPostFallsBackToBee(t *testing.T) {
 	ch, _ := cac.New([]byte("proxied chunk"))
 	stamp := hex.EncodeToString(testStamp(t))

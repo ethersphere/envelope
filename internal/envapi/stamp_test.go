@@ -54,6 +54,14 @@ type stampingEnv struct {
 
 func newStampingEnv(t *testing.T, b testBatch) *stampingEnv {
 	t.Helper()
+	key, err := crypto.GenerateSecp256k1Key()
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner, err := crypto.NewEthereumAddress(key.PublicKey)
+	if err != nil {
+		t.Fatal(err)
+	}
 	opts := []batchstoremock.Option{batchstoremock.WithChainState(&postage.ChainState{
 		Block:        100,
 		TotalAmount:  big.NewInt(0),
@@ -67,7 +75,7 @@ func newStampingEnv(t *testing.T, b testBatch) *stampingEnv {
 		opts = append(opts, batchstoremock.WithExistsFunc(func([]byte) (bool, error) { return false, b.existsErr }))
 	case b.onChain:
 		opts = append(opts,
-			batchstoremock.WithBatch(&postage.Batch{ID: b.id, Value: big.NewInt(b.value), Depth: b.depth, BucketDepth: b.bucketDepth, Immutable: b.immutable}),
+			batchstoremock.WithBatch(&postage.Batch{ID: b.id, Owner: owner, Value: big.NewInt(b.value), Depth: b.depth, BucketDepth: b.bucketDepth, Immutable: b.immutable}),
 			batchstoremock.WithExistsFunc(func(id []byte) (bool, error) { return bytes.Equal(id, b.id), nil }))
 	default:
 		opts = append(opts, batchstoremock.WithExistsFunc(func([]byte) (bool, error) { return false, nil }))
@@ -85,14 +93,6 @@ func newStampingEnv(t *testing.T, b testBatch) *stampingEnv {
 		t.Fatal(err)
 	}
 
-	key, err := crypto.GenerateSecp256k1Key()
-	if err != nil {
-		t.Fatal(err)
-	}
-	owner, err := crypto.NewEthereumAddress(key.PublicKey)
-	if err != nil {
-		t.Fatal(err)
-	}
 	return &stampingEnv{
 		stamping: &node.Stamping{
 			Issuers:      issuers,
@@ -325,8 +325,9 @@ func TestChunkPostBatchFull(t *testing.T) {
 }
 
 // TestChunkPostBatchFallsBackToBee checks the batch-ID uploads the envelope
-// leaves to bee even when it can stamp: tagged uploads, both headers, and a
-// batch ID that isn't hex.
+// leaves to bee even when it can stamp: tagged uploads when the node has no
+// upload store (chunk_stored_test.go covers it with one), both headers, and
+// a batch ID that isn't hex.
 func TestChunkPostBatchFallsBackToBee(t *testing.T) {
 	e := newStampingEnv(t, usableBatch())
 	ch, _ := cac.New([]byte("chunk for bee"))
