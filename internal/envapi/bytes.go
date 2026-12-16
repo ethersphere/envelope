@@ -17,7 +17,6 @@ import (
 	"github.com/ethersphere/bee/v2/pkg/file/redundancy"
 	"github.com/ethersphere/bee/v2/pkg/file/redundancy/getter"
 	"github.com/ethersphere/bee/v2/pkg/jsonhttp"
-	"github.com/ethersphere/bee/v2/pkg/log"
 	"github.com/ethersphere/bee/v2/pkg/node"
 	"github.com/ethersphere/bee/v2/pkg/storage"
 	"github.com/ethersphere/bee/v2/pkg/swarm"
@@ -44,9 +43,9 @@ var proxiedBytesHeaders = []string{
 	beeapi.SwarmActHistoryAddressHeader,
 }
 
-// bytesDownload is a GET or HEAD /bytes/{address} request the envelope joins
-// itself, with its download headers parsed as bee parses them.
-type bytesDownload struct {
+// download is a GET or HEAD request for data the envelope joins itself
+// (/bytes and /bzz), with its download headers parsed as bee parses them.
+type download struct {
 	address   swarm.Address // 32 bytes, or 64 for an encrypted reference
 	cache     bool
 	rLevel    redundancy.Level
@@ -57,35 +56,41 @@ type bytesDownload struct {
 }
 
 // inProcessBytesGet reports whether a GET or HEAD /bytes/{address} request is
-// one the envelope serves itself, and returns it: a node to read from, a hex
-// reference of 32 or 64 bytes that isn't empty, no ACT headers, and download
-// headers that all parse. Bee gets everything else: ENS names and CIDs,
-// malformed or empty references, ACT, and headers bee would refuse, so it
-// gives its own answer to them.
-func (api *Api) inProcessBytesGet(r *http.Request) (bytesDownload, bool) {
+// one the envelope serves itself, and returns it (inProcessDownload).
+func (api *Api) inProcessBytesGet(r *http.Request) (download, bool) {
+	return api.inProcessDownload(r)
+}
+
+// inProcessDownload reports whether a GET or HEAD request for the data at
+// {address} is one the envelope serves itself, and returns it: a node to read
+// from, a hex reference of 32 or 64 bytes that isn't empty, no ACT headers,
+// and download headers that all parse. Bee gets everything else: ENS names
+// and CIDs, malformed or empty references, ACT, and headers bee would refuse,
+// so it gives its own answer to them.
+func (api *Api) inProcessDownload(r *http.Request) (download, bool) {
 	if api.chunks == nil {
-		return bytesDownload{}, false
+		return download{}, false
 	}
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
-		return bytesDownload{}, false
+		return download{}, false
 	}
 	address, err := swarm.ParseHexAddress(r.PathValue("address"))
 	if err != nil {
-		return bytesDownload{}, false
+		return download{}, false
 	}
 	if n := len(address.Bytes()); n != swarm.HashSize && n != 2*swarm.HashSize {
-		return bytesDownload{}, false
+		return download{}, false
 	}
 	if swarm.NewAddress(address.Bytes()[:swarm.HashSize]).IsEmpty() {
-		return bytesDownload{}, false
+		return download{}, false
 	}
 	for _, h := range proxiedBytesHeaders {
 		if _, ok := r.Header[h]; ok {
-			return bytesDownload{}, false
+			return download{}, false
 		}
 	}
 
-	req := bytesDownload{address: address, cache: true, rLevel: redundancy.DefaultDownloadLevel}
+	req := download{address: address, cache: true, rLevel: redundancy.DefaultDownloadLevel}
 	ok := true
 	header := func(name string) (string, bool) {
 		if _, present := r.Header[name]; !present {
@@ -127,7 +132,7 @@ func (api *Api) inProcessBytesGet(r *http.Request) (bytesDownload, bool) {
 		req.lookahead = &size
 	}
 	if !ok {
-		return bytesDownload{}, false
+		return download{}, false
 	}
 	return req, true
 }
@@ -140,37 +145,47 @@ func (api *Api) inProcessBytesGet(r *http.Request) (bytesDownload, bool) {
 // One difference: chunks recovered from erasure-coded parity are not put in
 // the node's cache, as the RPC service has no way to cache a chunk yet
 // (CacheChunk, step 2a of the Bee Diet migration). The response is the same.
-func (api *Api) bytesGetHandler(w http.ResponseWriter, r *http.Request, req bytesDownload) {
-	logger := api.logger
-	if logger == nil {
-		logger = log.Noop
-	}
+func (api *Api) bytesGetHandler(w http.ResponseWriter, r *http.Request, req download) {
+	api.serveJoined(w, r, req, req.address, http.Header{beeapi.ContentTypeHeader: {"application/octet-stream"}}, true)
+}
+
+// serveJoined mirrors bee's downloadHandler: it joins the data at reference
+// and serves it with http.ServeContent, with extra headers added once the
+// join has started, and an ETag of the reference when etag is set.
+func (api *Api) serveJoined(w http.ResponseWriter, r *http.Request, req download, reference swarm.Address, extra http.Header, etag bool) {
+	logger := api.log()
 
 	ctx, err := getter.SetConfigInContext(r.Context(), req.strategy, req.fallback, req.timeout, logger)
 	if err != nil {
-		// inProcessBytesGet already parsed the timeout; kept as bee answers.
+		// inProcessDownload already parsed the timeout; kept as bee answers.
 		jsonhttp.BadRequest(w, "could not parse headers")
 		return
 	}
 
-	reader, size, err := joiner.New(ctx, rpcChunkGetter{rpc: api.chunks, noCache: !req.cache}, discardPutter{}, req.address, req.rLevel)
+	reader, size, err := joiner.New(ctx, rpcChunkGetter{rpc: api.chunks, noCache: !req.cache}, discardPutter{}, reference, req.rLevel)
 	if err != nil {
 		switch {
 		case errors.Is(err, storage.ErrNotFound):
-			logger.Debug("bytes download: not found", "address", req.address, "error", err)
+			logger.Debug("api download: not found", "address", reference, "error", err)
 			jsonhttp.NotFound(w, nil)
 		case errors.Is(err, topology.ErrNotFound):
-			logger.Debug("bytes download: no peers available", "address", req.address, "error", err)
+			logger.Debug("api download: no peers available", "address", reference, "error", err)
 			jsonhttp.ServiceUnavailable(w, "content could not be retrieved because no usable peer was available")
 		default:
-			logger.Debug("bytes download: unexpected error", "address", req.address, "error", err)
+			logger.Debug("api download: unexpected error", "address", reference, "error", err)
 			jsonhttp.InternalServerError(w, "joiner failed")
 		}
 		return
 	}
 
-	w.Header().Set(beeapi.ContentTypeHeader, "application/octet-stream")
-	w.Header().Set(beeapi.ETagHeader, fmt.Sprintf("%q", req.address))
+	for name, values := range extra {
+		for _, value := range values {
+			w.Header().Add(name, value)
+		}
+	}
+	if etag {
+		w.Header().Set(beeapi.ETagHeader, fmt.Sprintf("%q", reference))
+	}
 	// Content-Length is left to http.ServeContent, as in bee: it knows how many
 	// bytes the response carries, and a 412 or 304 carries none.
 	w.Header().Add(beeapi.AccessControlExposeHeaders, beeapi.ContentDispositionHeader)

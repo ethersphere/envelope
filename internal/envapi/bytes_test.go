@@ -40,18 +40,22 @@ func newChunkStore() *chunkStore { return &chunkStore{chunks: map[string][]byte{
 // reference.
 func (s *chunkStore) split(t *testing.T, data []byte, encrypt bool, rLevel redundancy.Level) swarm.Address {
 	t.Helper()
-	put := storage.PutterFunc(func(_ context.Context, ch swarm.Chunk) error {
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		s.chunks[ch.Address().String()] = ch.Data()
-		return nil
-	})
-	p := builder.NewPipelineBuilder(context.Background(), put, encrypt, rLevel)
+	p := builder.NewPipelineBuilder(context.Background(), s.putter(), encrypt, rLevel)
 	addr, err := builder.FeedPipeline(context.Background(), p, bytes.NewReader(data))
 	if err != nil {
 		t.Fatalf("split: %v", err)
 	}
 	return addr
+}
+
+// putter stores chunks in the store.
+func (s *chunkStore) putter() storage.Putter {
+	return storage.PutterFunc(func(_ context.Context, ch swarm.Chunk) error {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.chunks[ch.Address().String()] = ch.Data()
+		return nil
+	})
 }
 
 func (s *chunkStore) RetrieveChunk(_ context.Context, addr swarm.Address, noCache bool) (swarm.Chunk, error) {
