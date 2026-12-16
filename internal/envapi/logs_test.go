@@ -28,6 +28,9 @@ func TestOperatorErrorLogs(t *testing.T) {
 	ch, _ := cac.New([]byte("chunk for the log test"))
 	logSOC := newTestSOC(t, "soc for the log test")
 	unknownID := hex.EncodeToString(bytes.Repeat([]byte{0xcc}, 32))
+	unknownRef := strings.Repeat("ab", 32)
+	// An ACT reference: an encrypted reference, a nonce and a version byte.
+	actRef := strings.Repeat("ab", 64) + strings.Repeat("cd", 16) + "10"
 	// Distinct chunks, more than the small batch below has slots for.
 	overissue := make([]byte, 5*swarm.ChunkSize)
 	_, _ = rand.Read(overissue)
@@ -159,6 +162,83 @@ func TestOperatorErrorLogs(t *testing.T) {
 			want:   "patch stamp: update label failed",
 		},
 		{
+			name:   "act upload",
+			method: http.MethodPost,
+			path:   func(*stampingEnv) string { return "/bytes" },
+			header: map[string]string{"Swarm-Act": "true", "Swarm-Deferred-Upload": "false", "Swarm-Act-History-Address": unknownRef},
+			body:   []byte("act data"),
+			want:   "access control upload failed",
+		},
+		{
+			name:   "act download",
+			method: http.MethodGet,
+			path:   func(*stampingEnv) string { return "/bytes/" + actRef },
+			header: map[string]string{"Swarm-Act-Publisher": testPublisher, "Swarm-Act-History-Address": unknownRef},
+			want:   "access control download failed",
+		},
+		{
+			name:   "grantee body",
+			method: http.MethodPost,
+			path:   func(*stampingEnv) string { return "/grantee" },
+			header: map[string]string{},
+			body:   []byte("{"),
+			want:   "unmarshal body failed",
+		},
+		{
+			name:   "grantee create keys",
+			method: http.MethodPost,
+			path:   func(*stampingEnv) string { return "/grantee" },
+			header: map[string]string{},
+			body:   []byte(`{"grantees":["02ab"]}`),
+			want:   "create list key parse failed",
+		},
+		{
+			name:   "grantee add keys",
+			method: http.MethodPatch,
+			path:   func(*stampingEnv) string { return "/grantee/" + unknownRef },
+			header: map[string]string{"Swarm-Act-History-Address": unknownRef},
+			body:   []byte(`{"add":["zz"]}`),
+			want:   "add list key parse failed",
+		},
+		{
+			name:   "grantee revoke keys",
+			method: http.MethodPatch,
+			path:   func(*stampingEnv) string { return "/grantee/" + unknownRef },
+			header: map[string]string{"Swarm-Act-History-Address": unknownRef},
+			body:   []byte(`{"revoke":["zz"]}`),
+			want:   "revoke list key parse failed",
+		},
+		{
+			name:   "grantee putter",
+			method: http.MethodPost,
+			path:   func(*stampingEnv) string { return "/grantee" },
+			header: map[string]string{"Swarm-Postage-Batch-Id": unknownID},
+			body:   []byte(`{}`),
+			want:   "putter failed",
+		},
+		{
+			name:   "grantee create",
+			method: http.MethodPost,
+			path:   func(*stampingEnv) string { return "/grantee" },
+			header: map[string]string{"Swarm-Act-History-Address": unknownRef},
+			body:   []byte(`{}`),
+			want:   "failed to create grantee list",
+		},
+		{
+			name:   "grantee update",
+			method: http.MethodPatch,
+			path:   func(*stampingEnv) string { return "/grantee/aabb" },
+			header: map[string]string{"Swarm-Act-History-Address": unknownRef},
+			body:   []byte(`{}`),
+			want:   "failed to update grantee list",
+		},
+		{
+			name:   "grantee list",
+			method: http.MethodGet,
+			path:   func(*stampingEnv) string { return "/grantee/aabb" },
+			want:   "could not get grantees",
+		},
+		{
 			name:   "tag read",
 			method: http.MethodGet,
 			path:   func(*stampingEnv) string { return "/tags/999" },
@@ -183,7 +263,7 @@ func TestOperatorErrorLogs(t *testing.T) {
 			if header == nil && tc.method == http.MethodPost && tc.path(e) == "/chunks" {
 				header = map[string]string{"Swarm-Postage-Stamp": hex.EncodeToString(testStamp(t))}
 			}
-			if tc.path(e) == "/bytes" && header["Swarm-Postage-Batch-Id"] == "" {
+			if (tc.path(e) == "/bytes" || strings.HasPrefix(tc.path(e), "/grantee") && tc.method != http.MethodGet) && header["Swarm-Postage-Batch-Id"] == "" {
 				header["Swarm-Postage-Batch-Id"] = hex.EncodeToString(e.batch.id)
 			}
 
@@ -192,7 +272,8 @@ func TestOperatorErrorLogs(t *testing.T) {
 			bee := httptest.NewServer(&fakeBee{})
 			t.Cleanup(bee.Close)
 			beeURL, _ := url.Parse(bee.URL)
-			env := httptest.NewServer((&Api{logger: logger, beeURL: beeURL, chunks: chunks, stamping: e.stamping, uploads: newUploadStore(t), stewardship: &fakeStewardship{err: errors.New("check failed")}}).newRouter())
+			access, _ := newAccess(t)
+			env := httptest.NewServer((&Api{logger: logger, beeURL: beeURL, chunks: chunks, stamping: e.stamping, uploads: newUploadStore(t), stewardship: &fakeStewardship{err: errors.New("check failed")}, access: access}).newRouter())
 			t.Cleanup(env.Close)
 
 			req, err := http.NewRequestWithContext(t.Context(), tc.method, env.URL+tc.path(e), bytes.NewReader(tc.body))
