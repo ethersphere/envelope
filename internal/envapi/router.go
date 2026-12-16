@@ -194,11 +194,12 @@ func (api *Api) newRouter() http.Handler {
 		})).ServeHTTP(w, r)
 	}))
 
-	// Data write: POST /bytes as a direct upload with a batch ID is split
-	// with bee's pipeline, stamped with the node's stamping state and pushed
-	// in-process (bytes_post.go). Bee gets everything else: deferred (the
-	// default when Swarm-Deferred-Upload is absent), pinned and ACT uploads,
-	// and headers bee would refuse.
+	// Data write: POST /bytes with a batch ID is split with bee's pipeline
+	// and stamped with the node's stamping state (bytes_post.go). A direct
+	// upload is pushed in-process; a deferred one (the default when
+	// Swarm-Deferred-Upload is absent) or a pinned one is put in the node's
+	// upload store under a tag, for its pusher. Bee gets ACT uploads and
+	// headers it would refuse.
 	handleAPI("POST /bytes", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		req, ok := api.inProcessBytesPost(r)
 		if !ok {

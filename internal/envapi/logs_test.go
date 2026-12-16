@@ -57,6 +57,14 @@ func TestOperatorErrorLogs(t *testing.T) {
 			want:   "chunk upload failed",
 		},
 		{
+			name:   "bytes tag",
+			method: http.MethodPost,
+			path:   func(*stampingEnv) string { return "/bytes" },
+			header: map[string]string{"Swarm-Tag": "999"},
+			body:   []byte("data"),
+			want:   "get or create tag failed",
+		},
+		{
 			name:   "bytes stamper",
 			method: http.MethodPost,
 			path:   func(*stampingEnv) string { return "/bytes" },
@@ -141,7 +149,7 @@ func TestOperatorErrorLogs(t *testing.T) {
 			bee := httptest.NewServer(&fakeBee{})
 			t.Cleanup(bee.Close)
 			beeURL, _ := url.Parse(bee.URL)
-			env := httptest.NewServer((&Api{logger: logger, beeURL: beeURL, chunks: chunks, stamping: e.stamping}).newRouter())
+			env := httptest.NewServer((&Api{logger: logger, beeURL: beeURL, chunks: chunks, stamping: e.stamping, uploads: newUploadStore(t)}).newRouter())
 			t.Cleanup(env.Close)
 
 			req, err := http.NewRequestWithContext(t.Context(), tc.method, env.URL+tc.path(e), bytes.NewReader(tc.body))

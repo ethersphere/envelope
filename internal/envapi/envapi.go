@@ -56,6 +56,9 @@ type Api struct {
 	// stamping is the node's stamping state, for uploads the envelope stamps
 	// itself; nil when no node.
 	stamping *node.Stamping
+	// uploads is the node's upload store and tags, for deferred and pinned
+	// uploads; nil when no node.
+	uploads node.Uploads
 	// batches sends the batch transactions (buy, topup, dilute); nil
 	// without a node or a chain.
 	batches *batchWrites
@@ -129,6 +132,7 @@ func (s *Server) start(ctx context.Context, b *node.Bee, cfg *viper.Viper) (stri
 	if b != nil {
 		api.chunks = b.RPCService
 		api.stamping = b.Stamping
+		api.uploads = b.Uploads
 		api.batches = newBatchWrites(b.Stamping)
 	}
 	srv := &http.Server{

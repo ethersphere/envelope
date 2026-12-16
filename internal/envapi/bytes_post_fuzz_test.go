@@ -22,18 +22,20 @@ import (
 // FuzzInProcessBytesPost feeds POST /bytes headers to inProcessBytesPost,
 // which decides from them alone whether the envelope uploads the data or bee
 // does. It must leave the body unread. When it takes the upload, the request
-// must be a direct one with a batch ID, without pinning or ACT, and every
-// header it read must parse as bee parses it.
+// must have a batch ID and no ACT, every header it read must parse as bee
+// parses it, and the upload must be stored (deferred, bee's default, or
+// pinned) under the requested tag, or direct when bee would push it directly.
 func FuzzInProcessBytesPost(f *testing.F) {
 	batch := strings.Repeat("ab", 32)
 	addr := strings.Repeat("cd", 32)
 	// A header is sent only when its value doesn't start with "-".
 	// batch, deferred, pin, act, encrypt, tag, history, level
 	f.Add(batch, "false", "-", "-", "-", "-", "-", "-")     // direct: in-process
-	f.Add(batch, "-", "-", "-", "-", "-", "-", "-")         // deferred by default: bee's
-	f.Add(batch, "true", "-", "-", "-", "-", "-", "-")      // deferred: bee's
+	f.Add(batch, "-", "-", "-", "-", "-", "-", "-")         // deferred by default: stored
+	f.Add(batch, "true", "-", "-", "-", "-", "-", "-")      // deferred: stored
+	f.Add(batch, "-", "-", "-", "-", "42", "-", "-")        // deferred with a tag: stored
 	f.Add(batch, "0", "false", "0", "true", "7", addr, "4") // every header, in-process
-	f.Add(batch, "false", "true", "-", "-", "-", "-", "-")  // pinned: bee's
+	f.Add(batch, "false", "true", "-", "-", "-", "-", "-")  // pinned: stored
 	f.Add(batch, "false", "-", "true", "-", "-", "-", "-")  // ACT: bee's
 	f.Add(batch, "false", "-", "-", "x", "-", "-", "-")     // encrypt malformed
 	f.Add(batch, "false", "-", "-", "-", "18446744073709551616", "-", "-")
@@ -46,7 +48,7 @@ func FuzzInProcessBytesPost(f *testing.F) {
 	f.Add("ab", "false", "-", "-", "-", "-", "-", "-")
 	f.Add("-", "false", "-", "-", "-", "-", "-", "-")
 
-	api := &Api{chunks: &fakeChunks{}, stamping: &node.Stamping{}}
+	api := &Api{chunks: &fakeChunks{}, stamping: &node.Stamping{}, uploads: newUploadStore(f)}
 	body := []byte("fuzz body")
 	f.Fuzz(func(t *testing.T, batchH, deferredH, pinH, actH, encryptH, tagH, historyH, levelH string) {
 		r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/bytes", bytes.NewReader(body))
@@ -87,11 +89,11 @@ func FuzzInProcessBytesPost(f *testing.F) {
 			}
 			return b, true
 		}
-		if d, present := parseBool(beeapi.SwarmDeferredUploadHeader); !present || d {
-			t.Fatalf("took a deferred upload (%s %q)", beeapi.SwarmDeferredUploadHeader, sent[beeapi.SwarmDeferredUploadHeader])
-		}
-		if b, _ := parseBool(beeapi.SwarmPinHeader); b {
-			t.Fatal("took a pinned upload")
+		deferred, present := parseBool(beeapi.SwarmDeferredUploadHeader)
+		pin, _ := parseBool(beeapi.SwarmPinHeader)
+		if wantStored := deferred || !present || pin; req.stored != wantStored || req.pin != pin {
+			t.Fatalf("stored %t, pin %t; want %t, %t (deferred %q, pin %q)", req.stored, req.pin, wantStored, pin,
+				sent[beeapi.SwarmDeferredUploadHeader], sent[beeapi.SwarmPinHeader])
 		}
 		if b, _ := parseBool(beeapi.SwarmActHeader); b {
 			t.Fatal("took an ACT upload")
@@ -103,10 +105,18 @@ func FuzzInProcessBytesPost(f *testing.F) {
 		if err != nil || len(want) == 0 || !bytes.Equal(req.batchID, want) {
 			t.Fatalf("took batch header %q as batch %x", sent[beeapi.SwarmPostageBatchIdHeader], req.batchID)
 		}
+		var wantTag uint64
 		if v, present := sent[beeapi.SwarmTagHeader]; present {
-			if _, err := strconv.ParseUint(v, 10, 64); err != nil {
+			tag, err := strconv.ParseUint(v, 10, 64)
+			if err != nil {
 				t.Fatalf("took tag %q, which bee refuses", v)
 			}
+			if req.stored {
+				wantTag = tag
+			}
+		}
+		if req.tag != wantTag {
+			t.Fatalf("tag %d, want %d", req.tag, wantTag)
 		}
 		if !req.rLevel.Validate() {
 			t.Fatalf("took redundancy level %d", req.rLevel)

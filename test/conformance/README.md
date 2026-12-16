@@ -31,7 +31,7 @@ CI runs both, with a postage batch (below), and both must pass. Node and chain l
 
 - **CORS:** the tests that use a listed origin need the node started with exactly one `--cors-allowed-origins` value and `BEE_CORS_ALLOWED_ORIGIN` set to it. `make test-conformance-node` does both, with `https://allowed.example` (change it with `CORS_ALLOWED_ORIGIN`). Without `BEE_CORS_ALLOWED_ORIGIN` those tests skip. The node must not list `*` or `https://other.example`.
 
-- **Data tests:** set `BEE_BATCH_ID` to a usable postage batch of the node to also run the tests that upload (`data_test.go`). Uploads are deferred, so a node without peers works. Without it they skip. `make test-conformance-node` sets it when `GETH` is set.
+- **Data tests:** set `BEE_BATCH_ID` to a usable postage batch of the node to also run the tests that upload (`data_test.go`). Uploads are deferred, so a node without peers works; on the envelope port the `/bytes` ones without ACT go through the envelope's in-process deferred path. Without it they skip. `make test-conformance-node` sets it when `GETH` is set.
 
   ```sh
   BEE_API_URL=http://127.0.0.1:1733 BEE_BATCH_ID=<batch id> make test-conformance
