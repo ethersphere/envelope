@@ -373,7 +373,7 @@ func (api *Api) chunkGetHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	chunk, err := api.chunks.RetrieveChunk(r.Context(), address, false)
+	chunk, err := api.chunks.Get(r.Context(), address)
 	if err != nil {
 		switch {
 		case errors.Is(err, storage.ErrNotFound):
@@ -513,7 +513,7 @@ func (api *Api) chunkPostHandler(w http.ResponseWriter, r *http.Request, up chun
 		}
 		up.stamp = stamp
 	}
-	receipt, err := api.chunks.UploadChunk(r.Context(), up.addr, up.data, up.stamp)
+	receipt, err := api.chunks.Put(r.Context(), up.addr, up.data, up.stamp)
 	if err != nil {
 		status, msg := chunkUploadError(err)
 		api.log().Debug("chunk upload failed", "chunk_address", up.addr, "error", err)
@@ -552,7 +552,7 @@ func chunkAddress(data []byte) (swarm.Address, error) {
 	return ch.Address(), nil
 }
 
-// chunkUploadError maps an UploadChunk error to the status and message bee's
+// chunkUploadError maps a Put error to the status and message bee's
 // POST /chunks gives for the same failure.
 func chunkUploadError(err error) (int, string) {
 	var chErr *node.ChunkError

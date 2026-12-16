@@ -327,7 +327,7 @@ func (p *pushPutter) push(ch swarm.Chunk, st *postage.Stamp) error {
 	}
 	addr, data := ch.Address(), ch.Data()
 	p.eg.Go(func() error {
-		if _, err := p.chunks.UploadChunk(p.ctx, addr, data, b); err != nil {
+		if _, err := p.chunks.Put(p.ctx, addr, data, b); err != nil {
 			return fmt.Errorf("push %s: %w", addr, err)
 		}
 		return nil

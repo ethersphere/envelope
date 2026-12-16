@@ -119,7 +119,7 @@ func (api *Api) socPostHandler(w http.ResponseWriter, r *http.Request, up chunkU
 		up.stamp = stamp
 	}
 
-	receipt, err := api.chunks.UploadChunk(r.Context(), up.addr, up.data, up.stamp)
+	receipt, err := api.chunks.Put(r.Context(), up.addr, up.data, up.stamp)
 	if err != nil {
 		status, msg := socUploadError(err)
 		api.log().Debug("soc upload failed", "chunk_address", up.addr, "error", err)
@@ -150,7 +150,7 @@ func socStampError(err error) (int, any) {
 	return http.StatusBadRequest, msgChunkWriteError
 }
 
-// socUploadError maps an UploadChunk error to the status and message bee's
+// socUploadError maps a Put error to the status and message bee's
 // POST /soc gives for the same failure.
 func socUploadError(err error) (int, string) {
 	var chErr *node.ChunkError

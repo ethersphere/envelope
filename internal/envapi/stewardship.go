@@ -131,10 +131,10 @@ func (api *Api) stewardshipPutHandler(w http.ResponseWriter, r *http.Request, re
 // replicas of each root the traversal meets are stamped and pushed too.
 func (api *Api) reupload(ctx context.Context, root swarm.Address, stamper postage.Stamper, rLevel redundancy.Level) error {
 	pushes := newPushPutter(ctx, api.chunks, stamper)
-	// bee walks the content through its netstore with caching, and reads the
-	// chunks it pushes without.
-	walk := rpcChunkGetter{rpc: api.chunks}
-	read := rpcChunkGetter{rpc: api.chunks, noCache: true}
+	// bee walks the content with caching and reads the chunks it pushes
+	// without. The node's Get always caches (the SWIP leaves caching control
+	// for later), so here the pushed chunks are cached too.
+	read := rpcChunkGetter{rpc: api.chunks}
 
 	fn := func(addr swarm.Address) error {
 		ch, err := read.Get(ctx, addr)
@@ -180,7 +180,7 @@ func (api *Api) reupload(ctx context.Context, root swarm.Address, stamper postag
 		}))
 	}
 
-	if err := traversal.New(walk, discardPutter{}).Traverse(ctx, root, fn, rLevel, opts...); err != nil {
+	if err := traversal.New(read, discardPutter{}).Traverse(ctx, root, fn, rLevel, opts...); err != nil {
 		pushes.cleanup()
 		return fmt.Errorf("traversal of %s: %w", root, err)
 	}

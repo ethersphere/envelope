@@ -28,10 +28,10 @@ import (
 // serves the chunks of the files split into it and records how they were
 // asked for. The joiner fetches concurrently, hence the lock.
 type chunkStore struct {
-	mu       sync.Mutex
-	chunks   map[string][]byte
-	err      error
-	noCaches []bool
+	mu     sync.Mutex
+	chunks map[string][]byte
+	err    error
+	gets   int
 }
 
 func newChunkStore() *chunkStore { return &chunkStore{chunks: map[string][]byte{}} }
@@ -54,10 +54,10 @@ func (s *chunkStore) split(t *testing.T, data []byte, encrypt bool, rLevel redun
 	return addr
 }
 
-func (s *chunkStore) RetrieveChunk(_ context.Context, addr swarm.Address, noCache bool) (swarm.Chunk, error) {
+func (s *chunkStore) Get(_ context.Context, addr swarm.Address) (swarm.Chunk, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.noCaches = append(s.noCaches, noCache)
+	s.gets++
 	if s.err != nil {
 		return nil, s.err
 	}
@@ -68,7 +68,7 @@ func (s *chunkStore) RetrieveChunk(_ context.Context, addr swarm.Address, noCach
 	return swarm.NewChunk(addr, data), nil
 }
 
-func (s *chunkStore) UploadChunk(context.Context, swarm.Address, []byte, []byte) (*node.UploadReceipt, error) {
+func (s *chunkStore) Put(context.Context, swarm.Address, []byte, []byte) (*node.UploadReceipt, error) {
 	return nil, fmt.Errorf("not on the download path")
 }
 
@@ -261,37 +261,26 @@ func TestBytesGetErrors(t *testing.T) {
 	}
 }
 
-// TestBytesGetCache checks that Swarm-Cache picks whether the node keeps the
-// chunks it fetches.
+// TestBytesGetCache checks that a request that keeps the cache on, as the
+// node's Get always does, is served in-process. Swarm-Cache: false goes to
+// bee (TestBytesGetProxied).
 func TestBytesGetCache(t *testing.T) {
-	for _, tc := range []struct {
-		header      string
-		wantNoCache bool
-	}{
-		{"", false},
-		{"true", false},
-		{"false", true},
-	} {
-		t.Run("Swarm-Cache="+tc.header, func(t *testing.T) {
+	for _, header := range []string{"", "true", "1"} {
+		t.Run("Swarm-Cache="+header, func(t *testing.T) {
 			store := newChunkStore()
 			ref := store.split(t, testData(5*swarm.ChunkSize), false, redundancy.NONE)
 			env := newBytesEnv(t, store)
-			header := map[string]string{}
-			if tc.header != "" {
-				header["Swarm-Cache"] = tc.header
+			h := map[string]string{}
+			if header != "" {
+				h["Swarm-Cache"] = header
 			}
-			if resp, body := bytesRequest(t, http.MethodGet, env+"/bytes/"+ref.String(), header); resp.StatusCode != http.StatusOK {
+			if resp, body := bytesRequest(t, http.MethodGet, env+"/bytes/"+ref.String(), h); resp.StatusCode != http.StatusOK {
 				t.Fatalf("status = %d (body %s)", resp.StatusCode, body)
 			}
 			store.mu.Lock()
 			defer store.mu.Unlock()
-			if len(store.noCaches) == 0 {
-				t.Fatal("no chunk retrieved")
-			}
-			for _, got := range store.noCaches {
-				if got != tc.wantNoCache {
-					t.Fatalf("noCache = %v, want %v", got, tc.wantNoCache)
-				}
+			if store.gets == 0 {
+				t.Fatal("no chunk retrieved in-process")
 			}
 		})
 	}
@@ -316,6 +305,8 @@ func TestBytesGetProxied(t *testing.T) {
 		{"zero encrypted reference", http.MethodGet, "/bytes/" + string(bytes.Repeat([]byte("0"), 64)) + ref, nil, false},
 		{"act", http.MethodGet, "/bytes/" + ref, map[string]string{"Swarm-Act": "true"}, false},
 		{"act publisher on head", http.MethodHead, "/bytes/" + ref, map[string]string{"Swarm-Act-Publisher": "02ab"}, false},
+		{"cache off", http.MethodGet, "/bytes/" + ref, map[string]string{"Swarm-Cache": "false"}, false},
+		{"cache off on head", http.MethodHead, "/bytes/" + ref, map[string]string{"Swarm-Cache": "0"}, false},
 		{"bad cache", http.MethodGet, "/bytes/" + ref, map[string]string{"Swarm-Cache": "maybe"}, false},
 		{"bad level", http.MethodGet, "/bytes/" + ref, map[string]string{"Swarm-Redundancy-Level": "9"}, false},
 		{"bad strategy", http.MethodGet, "/bytes/" + ref, map[string]string{"Swarm-Redundancy-Strategy": "-1"}, false},
@@ -350,8 +341,8 @@ func TestBytesGetProxied(t *testing.T) {
 			if want := tc.method + " " + tc.path; got != want {
 				t.Errorf("bee got %q, want %q", got, want)
 			}
-			if len(store.noCaches) != 0 {
-				t.Errorf("envelope retrieved %d chunks", len(store.noCaches))
+			if store.gets != 0 {
+				t.Errorf("envelope retrieved %d chunks", store.gets)
 			}
 		})
 	}
@@ -365,7 +356,7 @@ func TestBytesGetHeadersAccepted(t *testing.T) {
 	ref := store.split(t, data, false, redundancy.NONE)
 	env := newBytesEnv(t, store)
 	header := map[string]string{
-		"Swarm-Cache":                    "false",
+		"Swarm-Cache":                    "true",
 		"Swarm-Redundancy-Level":         "0",
 		"Swarm-Redundancy-Strategy":      "3",
 		"Swarm-Redundancy-Fallback-Mode": "true",

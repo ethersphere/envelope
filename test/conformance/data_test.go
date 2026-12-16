@@ -106,12 +106,14 @@ func TestBytesRoundTrip(t *testing.T) {
 			if want := bytesRef(t, tc.data); ref != want {
 				t.Fatalf("reference = %s, want %s (bee's splitter)", ref, want)
 			}
-			resp := do(t, base, request{path: "/bytes/" + ref})
-			if resp.status != http.StatusOK || sha256.Sum256([]byte(resp.body)) != sha256.Sum256(tc.data) {
-				t.Fatalf("GET /bytes: status %d, %d bytes, want 200 and the uploaded %d bytes", resp.status, len(resp.body), len(tc.data))
-			}
-			if resp.contentLength != int64(len(tc.data)) {
-				t.Errorf("Content-Length = %d, want %d", resp.contentLength, len(tc.data))
+			for _, h := range []map[string]string{nil, {"Swarm-Cache": "false"}} {
+				resp := do(t, base, request{path: "/bytes/" + ref, header: h})
+				if resp.status != http.StatusOK || sha256.Sum256([]byte(resp.body)) != sha256.Sum256(tc.data) {
+					t.Fatalf("GET /bytes (headers %v): status %d, %d bytes, want 200 and the uploaded %d bytes", h, resp.status, len(resp.body), len(tc.data))
+				}
+				if resp.contentLength != int64(len(tc.data)) {
+					t.Errorf("GET /bytes (headers %v): Content-Length = %d, want %d", h, resp.contentLength, len(tc.data))
+				}
 			}
 		})
 	}
