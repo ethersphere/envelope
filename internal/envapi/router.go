@@ -246,6 +246,30 @@ func (api *Api) newRouter() http.Handler {
 		})).ServeHTTP(w, r)
 	}))
 
+	// Stewardship: GET /stewardship/{address} for a hex reference answers
+	// with the node's own check, which asks the network only, never the local
+	// store; PUT with a batch ID re-uploads the content: every chunk under
+	// the reference is stamped with the node's stamping state and pushed
+	// through the node's RPC service (stewardship.go). Bee gets other
+	// methods, ENS names and CIDs, and headers it would refuse. Bee
+	// compresses these responses for clients that accept gzip; so does this.
+	stewardship := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		req, ok := api.inProcessStewardship(r)
+		if !ok {
+			proxy.ServeHTTP(w, r)
+			return
+		}
+		handlers.CompressHandler(own(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == http.MethodPut {
+				api.stewardshipPutHandler(w, r, req)
+				return
+			}
+			api.stewardshipGetHandler(w, r, req)
+		})).ServeHTTP(w, r)
+	})
+	handleAPI("GET /stewardship/{address}", stewardship)
+	handleAPI("PUT /stewardship/{address}", stewardship)
+
 	// Stamp signing: POST /envelope/{address} with a batch ID signs a stamp
 	// for the address with the node's stamping state (stamp_sign.go), as bee
 	// does. Requests without a 32-byte hex address and batch ID go to bee.
@@ -387,7 +411,7 @@ func (api *Api) chunkGetHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	chunk, err := api.chunks.RetrieveChunk(r.Context(), address, false)
+	chunk, err := api.chunks.Get(r.Context(), address)
 	if err != nil {
 		switch {
 		case errors.Is(err, storage.ErrNotFound):
@@ -527,7 +551,7 @@ func (api *Api) chunkPostHandler(w http.ResponseWriter, r *http.Request, up chun
 		}
 		up.stamp = stamp
 	}
-	receipt, err := api.chunks.UploadChunk(r.Context(), up.addr, up.data, up.stamp)
+	receipt, err := api.chunks.Put(r.Context(), up.addr, up.data, up.stamp)
 	if err != nil {
 		status, msg := chunkUploadError(err)
 		api.log().Debug("chunk upload failed", "chunk_address", up.addr, "error", err)
@@ -566,7 +590,7 @@ func chunkAddress(data []byte) (swarm.Address, error) {
 	return ch.Address(), nil
 }
 
-// chunkUploadError maps an UploadChunk error to the status and message bee's
+// chunkUploadError maps a Put error to the status and message bee's
 // POST /chunks gives for the same failure.
 func chunkUploadError(err error) (int, string) {
 	var chErr *node.ChunkError

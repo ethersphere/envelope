@@ -50,8 +50,9 @@ func bzzRedirectHandler(w http.ResponseWriter, r *http.Request) {
 // bee's joiner. Chunks come through the node's RPC service instead of bee's
 // HTTP API. Statuses, messages and headers are bee's.
 //
-// As for /bytes, chunks recovered from parity are not put in the node's
-// cache (no CacheChunk yet); the response is the same.
+// As for /bytes, the node's Get always caches, so Swarm-Cache: false goes to
+// bee, and chunks recovered from parity are not put in the node's cache (no
+// CacheChunk yet); the response is the same.
 func (api *Api) bzzGetHandler(w http.ResponseWriter, r *http.Request, req download) {
 	logger := api.log()
 
@@ -67,7 +68,7 @@ func (api *Api) bzzGetHandler(w http.ResponseWriter, r *http.Request, req downlo
 		return
 	}
 
-	download := rpcChunkGetter{rpc: api.chunks, noCache: !req.cache}
+	download := rpcChunkGetter{rpc: api.chunks}
 	ls := loadsave.NewReadonly(download, discardPutter{}, req.rLevel)
 	address := req.address
 	feedDereferenced := false
@@ -244,7 +245,7 @@ func manifestMetadataLoad(ctx context.Context, m manifest.Interface, path, key s
 
 // manifestFeed mirrors bee's: if the manifest's root entry describes a feed
 // (owner, topic and type in its metadata), it returns a lookup for that feed.
-// The lookup reads feed updates through the node's RPC service with caching,
+// The lookup reads feed updates through the node's RPC service, which caches,
 // as bee's feed factory reads its local store's download getter.
 func (api *Api) manifestFeed(ctx context.Context, m manifest.Interface) (feeds.Lookup, error) {
 	e, err := m.Lookup(ctx, "/")

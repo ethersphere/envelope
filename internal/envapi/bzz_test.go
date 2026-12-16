@@ -65,11 +65,6 @@ func (s *chunkStore) storeManifest(t *testing.T, files []siteFile, rootMeta map[
 	return ref
 }
 
-// Get makes the store a storage.Getter for loadsave.
-func (s *chunkStore) Get(ctx context.Context, addr swarm.Address) (swarm.Chunk, error) {
-	return s.RetrieveChunk(ctx, addr, false)
-}
-
 func fileMeta(name, contentType string) map[string]string {
 	return map[string]string{
 		manifest.EntryMetadataFilenameKey:    name,
@@ -285,6 +280,7 @@ func TestBzzGetProxied(t *testing.T) {
 		{"not hex", http.MethodGet, "/bzz/zz/", "", nil, false},
 		{"act", http.MethodGet, "/bzz/" + ref + "/", "", map[string]string{"Swarm-Act": "true"}, false},
 		{"bad level", http.MethodGet, "/bzz/" + ref + "/a.txt", "", map[string]string{"Swarm-Redundancy-Level": "9"}, false},
+		{"cache off", http.MethodGet, "/bzz/" + ref + "/a.txt", "", map[string]string{"Swarm-Cache": "false"}, false},
 		{"no node", http.MethodGet, "/bzz/" + ref + "/", "", nil, true},
 		{"post", http.MethodPost, "/bzz/" + ref + "/", "", nil, false},
 		{"redirect with another method", http.MethodDelete, "/bzz/" + ref, "", nil, false},
@@ -327,8 +323,8 @@ func TestBzzGetProxied(t *testing.T) {
 			if want := tc.method + " " + tc.path; got != want {
 				t.Errorf("bee got %q, want %q", got, want)
 			}
-			if len(store.noCaches) != 0 {
-				t.Errorf("envelope retrieved %d chunks", len(store.noCaches))
+			if store.gets != 0 {
+				t.Errorf("envelope retrieved %d chunks", store.gets)
 			}
 		})
 	}

@@ -342,7 +342,7 @@ type fakeChunks struct {
 
 	mu sync.Mutex // guards uploads; POST /bytes pushes chunks concurrently
 
-	// Uploads: what UploadChunk got, and what it answers.
+	// Uploads: what Put got, and what it answers.
 	uploads   []fakeUpload
 	uploadErr error
 }
@@ -352,7 +352,7 @@ type fakeUpload struct {
 	data, stamp []byte
 }
 
-func (f *fakeChunks) RetrieveChunk(_ context.Context, addr swarm.Address, _ bool) (swarm.Chunk, error) {
+func (f *fakeChunks) Get(_ context.Context, addr swarm.Address) (swarm.Chunk, error) {
 	if f.err != nil {
 		return nil, f.err
 	}
@@ -363,7 +363,7 @@ func (f *fakeChunks) RetrieveChunk(_ context.Context, addr swarm.Address, _ bool
 	return swarm.NewChunk(addr, data), nil
 }
 
-func (f *fakeChunks) UploadChunk(_ context.Context, addr swarm.Address, data, stamp []byte) (*node.UploadReceipt, error) {
+func (f *fakeChunks) Put(_ context.Context, addr swarm.Address, data, stamp []byte) (*node.UploadReceipt, error) {
 	f.mu.Lock()
 	f.uploads = append(f.uploads, fakeUpload{addr: addr, data: data, stamp: stamp})
 	f.mu.Unlock()

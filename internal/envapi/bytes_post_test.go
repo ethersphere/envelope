@@ -330,7 +330,7 @@ type slowChunks struct {
 	running, maxRunning, done atomic.Int64
 }
 
-func (s *slowChunks) UploadChunk(ctx context.Context, addr swarm.Address, data, stamp []byte) (*node.UploadReceipt, error) {
+func (s *slowChunks) Put(ctx context.Context, addr swarm.Address, data, stamp []byte) (*node.UploadReceipt, error) {
 	n := s.running.Add(1)
 	for {
 		m := s.maxRunning.Load()
@@ -341,7 +341,7 @@ func (s *slowChunks) UploadChunk(ctx context.Context, addr swarm.Address, data, 
 	defer s.running.Add(-1)
 	time.Sleep(200 * time.Millisecond)
 	defer s.done.Add(1)
-	return s.fakeChunks.UploadChunk(ctx, addr, data, stamp)
+	return s.fakeChunks.Put(ctx, addr, data, stamp)
 }
 
 // TestBytesPostWaitsForPushes checks that POST /bytes answers only when every

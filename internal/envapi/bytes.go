@@ -47,7 +47,6 @@ var proxiedBytesHeaders = []string{
 // (/bytes and /bzz), with its download headers parsed as bee parses them.
 type download struct {
 	address   swarm.Address // 32 bytes, or 64 for an encrypted reference
-	cache     bool
 	rLevel    redundancy.Level
 	strategy  *getter.Strategy
 	fallback  *bool
@@ -90,7 +89,7 @@ func (api *Api) inProcessDownload(r *http.Request) (download, bool) {
 		}
 	}
 
-	req := download{address: address, cache: true, rLevel: redundancy.DefaultDownloadLevel}
+	req := download{address: address, rLevel: redundancy.DefaultDownloadLevel}
 	ok := true
 	header := func(name string) (string, bool) {
 		if _, present := r.Header[name]; !present {
@@ -98,10 +97,11 @@ func (api *Api) inProcessDownload(r *http.Request) (download, bool) {
 		}
 		return r.Header.Get(name), true
 	}
+	// The node's Get always caches, as the SWIP leaves caching control for
+	// later, so a request that turns the cache off goes to bee.
 	if v, present := header(beeapi.SwarmCacheHeader); present {
 		b, err := strconv.ParseBool(v)
-		ok = ok && err == nil
-		req.cache = b
+		ok = ok && err == nil && b
 	}
 	if v, present := header(beeapi.SwarmRedundancyLevelHeader); present {
 		n, err := strconv.ParseUint(v, 10, 8)
@@ -162,7 +162,7 @@ func (api *Api) serveJoined(w http.ResponseWriter, r *http.Request, req download
 		return
 	}
 
-	reader, size, err := joiner.New(ctx, rpcChunkGetter{rpc: api.chunks, noCache: !req.cache}, discardPutter{}, reference, req.rLevel)
+	reader, size, err := joiner.New(ctx, rpcChunkGetter{rpc: api.chunks}, discardPutter{}, reference, req.rLevel)
 	if err != nil {
 		switch {
 		case errors.Is(err, storage.ErrNotFound):
@@ -212,15 +212,14 @@ func (api *Api) serveJoined(w http.ResponseWriter, r *http.Request, req download
 }
 
 // rpcChunkGetter reads chunks for the joiner through the node's RPC service:
-// from the local store or, if a chunk isn't there, from the network. With
-// noCache, chunks fetched from the network are not kept in the local cache.
+// from the local store or, if a chunk isn't there, from the network. Chunks
+// fetched from the network are kept in the node's cache.
 type rpcChunkGetter struct {
-	rpc     node.RPCService
-	noCache bool
+	rpc node.RPCService
 }
 
 func (g rpcChunkGetter) Get(ctx context.Context, addr swarm.Address) (swarm.Chunk, error) {
-	return g.rpc.RetrieveChunk(ctx, addr, g.noCache)
+	return g.rpc.Get(ctx, addr)
 }
 
 // discardPutter takes the chunks the joiner recovers from parity and drops
