@@ -158,6 +158,19 @@ func TestOperatorErrorLogs(t *testing.T) {
 			body:   []byte(`{"label":"x"}`),
 			want:   "patch stamp: update label failed",
 		},
+		{
+			name:   "tag read",
+			method: http.MethodGet,
+			path:   func(*stampingEnv) string { return "/tags/999" },
+			want:   "tag not found",
+		},
+		{
+			name:   "tag patch body",
+			method: http.MethodPatch,
+			path:   func(*stampingEnv) string { return "/tags/999" },
+			body:   []byte("{"),
+			want:   "unmarshal tag name failed",
+		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

@@ -270,6 +270,47 @@ func (api *Api) newRouter() http.Handler {
 	handleAPI("GET /stewardship/{address}", stewardship)
 	handleAPI("PUT /stewardship/{address}", stewardship)
 
+	// Tags: POST and GET /tags and GET, DELETE and PATCH /tags/{id} are
+	// served over the node's upload store, where the tags are kept as bee
+	// keeps them (tags.go). Bee gets HEAD, IDs and query values it would
+	// refuse, and bodies over its limit.
+	tags := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		req, ok := api.inProcessTags(r)
+		if !ok {
+			proxy.ServeHTTP(w, r)
+			return
+		}
+		handlers.CompressHandler(own(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == http.MethodPost {
+				api.createTagHandler(w, r)
+				return
+			}
+			api.listTagsHandler(w, r, req)
+		})).ServeHTTP(w, r)
+	})
+	handleAPI("GET /tags", tags)
+	handleAPI("POST /tags", tags)
+	tag := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		id, ok := api.inProcessTag(r)
+		if !ok {
+			proxy.ServeHTTP(w, r)
+			return
+		}
+		handlers.CompressHandler(own(func(w http.ResponseWriter, r *http.Request) {
+			switch r.Method {
+			case http.MethodDelete:
+				api.deleteTagHandler(w, r, id)
+			case http.MethodPatch:
+				api.doneSplitHandler(w, r, id)
+			default:
+				api.getTagHandler(w, r, id)
+			}
+		})).ServeHTTP(w, r)
+	})
+	handleAPI("GET /tags/{id}", tag)
+	handleAPI("DELETE /tags/{id}", tag)
+	handleAPI("PATCH /tags/{id}", tag)
+
 	// Stamp signing: POST /envelope/{address} with a batch ID signs a stamp
 	// for the address with the node's stamping state (stamp_sign.go), as bee
 	// does. Requests without a 32-byte hex address and batch ID go to bee.
