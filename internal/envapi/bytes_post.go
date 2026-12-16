@@ -25,9 +25,10 @@ import (
 	"golang.org/x/sync/errgroup"
 )
 
-// bytesUpload is a POST /bytes request the envelope uploads itself, with its
-// headers parsed as bee parses them.
-type bytesUpload struct {
+// splitUpload is an upload the envelope splits itself (POST /bytes, and
+// POST /bzz), with the upload headers bee reads for both parsed as bee
+// parses them.
+type splitUpload struct {
 	batchID []byte
 	encrypt bool
 	rLevel  redundancy.Level
@@ -40,84 +41,74 @@ type bytesUpload struct {
 }
 
 // inProcessBytesPost reports whether a POST /bytes request is one the
-// envelope uploads itself, and returns it: a node and stamping state to
-// upload with, a batch ID, no ACT, and every header bee reads parsing as bee
-// parses it. A direct upload (Swarm-Deferred-Upload: false, no pin) needs the
-// node's RPC service; a deferred upload (bee's default when the header is
-// absent) or a pinned one needs the node's upload store. Bee gets everything
-// else: ACT uploads and headers bee would refuse, so it gives its own answer
-// to them. Only headers are read; the body is left for whoever serves it.
-func (api *Api) inProcessBytesPost(r *http.Request) (bytesUpload, bool) {
+// envelope uploads itself, and returns it: see inProcessSplitUpload. Only
+// headers are read; the body is left for whoever serves it.
+func (api *Api) inProcessBytesPost(r *http.Request) (splitUpload, bool) {
+	return api.inProcessSplitUpload(r)
+}
+
+// inProcessSplitUpload parses the upload headers bee's POST /bytes and
+// POST /bzz both read, and reports whether the envelope can upload the
+// request itself: a node and stamping state to upload with, a batch ID, no
+// ACT, and every one of these headers parsing as bee parses it. A direct
+// upload (Swarm-Deferred-Upload: false, no pin) needs the node's RPC
+// service; a deferred upload (bee's default when the header is absent) or a
+// pinned one needs the node's upload store. Bee gets everything else: ACT
+// uploads and headers bee would refuse, so it gives its own answer to them.
+func (api *Api) inProcessSplitUpload(r *http.Request) (splitUpload, bool) {
 	if api.stamping == nil {
-		return bytesUpload{}, false
-	}
-	header := func(name string) (string, bool) {
-		if _, present := r.Header[name]; !present {
-			return "", false
-		}
-		return r.Header.Get(name), true
-	}
-	parseBool := func(name string) (value, present, ok bool) {
-		v, present := header(name)
-		if !present {
-			return false, false, true
-		}
-		b, err := strconv.ParseBool(v)
-		return b, true, err == nil
+		return splitUpload{}, false
 	}
 
-	v, present := header(beeapi.SwarmPostageBatchIdHeader)
-	if !present {
-		return bytesUpload{}, false
+	if _, present := r.Header[beeapi.SwarmPostageBatchIdHeader]; !present {
+		return splitUpload{}, false
 	}
-	batchID, err := hex.DecodeString(v)
+	batchID, err := hex.DecodeString(r.Header.Get(beeapi.SwarmPostageBatchIdHeader))
 	if err != nil || len(batchID) == 0 {
-		return bytesUpload{}, false
+		return splitUpload{}, false
 	}
-	req := bytesUpload{batchID: batchID, rLevel: redundancy.DefaultUploadLevel}
+	req := splitUpload{batchID: batchID, rLevel: redundancy.DefaultUploadLevel}
 
-	deferred, present, ok := parseBool(beeapi.SwarmDeferredUploadHeader)
+	deferred, present, ok := headerBool(r, beeapi.SwarmDeferredUploadHeader)
 	if !ok {
-		return bytesUpload{}, false
+		return splitUpload{}, false
 	}
-	pin, _, ok := parseBool(beeapi.SwarmPinHeader)
+	pin, _, ok := headerBool(r, beeapi.SwarmPinHeader)
 	if !ok {
-		return bytesUpload{}, false
+		return splitUpload{}, false
 	}
-	if act, _, ok := parseBool(beeapi.SwarmActHeader); !ok || act {
-		return bytesUpload{}, false
+	if act, _, ok := headerBool(r, beeapi.SwarmActHeader); !ok || act {
+		return splitUpload{}, false
 	}
 	req.pin = pin
 	req.stored = deferred || !present || pin
 	if req.stored && api.uploads == nil || !req.stored && api.chunks == nil {
-		return bytesUpload{}, false
+		return splitUpload{}, false
 	}
-	encrypt, _, ok := parseBool(beeapi.SwarmEncryptHeader)
+	encrypt, _, ok := headerBool(r, beeapi.SwarmEncryptHeader)
 	if !ok {
-		return bytesUpload{}, false
+		return splitUpload{}, false
 	}
 	req.encrypt = encrypt
 	// Bee parses the tag for every upload but uses it only for a stored one.
 	// It also parses the ACT history address, which it uses only with ACT.
-	if v, present := header(beeapi.SwarmTagHeader); present {
-		tag, err := strconv.ParseUint(v, 10, 64)
-		if err != nil {
-			return bytesUpload{}, false
-		}
-		if req.stored {
-			req.tag = tag
+	tag, _, ok := headerUint(r, beeapi.SwarmTagHeader)
+	if !ok {
+		return splitUpload{}, false
+	}
+	if req.stored {
+		req.tag = tag
+	}
+	if _, present := r.Header[beeapi.SwarmActHistoryAddressHeader]; present {
+		if _, err := swarm.ParseHexAddress(r.Header.Get(beeapi.SwarmActHistoryAddressHeader)); err != nil {
+			return splitUpload{}, false
 		}
 	}
-	if v, present := header(beeapi.SwarmActHistoryAddressHeader); present {
-		if _, err := swarm.ParseHexAddress(v); err != nil {
-			return bytesUpload{}, false
-		}
-	}
-	if v, present := header(beeapi.SwarmRedundancyLevelHeader); present {
-		n, err := strconv.ParseUint(v, 10, 8)
+	if _, present := r.Header[beeapi.SwarmRedundancyLevelHeader]; present {
+		n, err := strconv.ParseUint(r.Header.Get(beeapi.SwarmRedundancyLevelHeader), 10, 8)
 		l := redundancy.Level(n)
 		if err != nil || !l.Validate() {
-			return bytesUpload{}, false
+			return splitUpload{}, false
 		}
 		req.rLevel = l
 	}
@@ -139,7 +130,7 @@ func (api *Api) inProcessBytesPost(r *http.Request) (bytesUpload, bool) {
 // upload gets 422, the answer bee gives for such a batch before the upload,
 // where bee reports a failed sync or, if the batch is gone when its pusher
 // looks, nothing at all.
-func (api *Api) bytesPostHandler(w http.ResponseWriter, r *http.Request, req bytesUpload) {
+func (api *Api) bytesPostHandler(w http.ResponseWriter, r *http.Request, req splitUpload) {
 	var tag uint64
 	if req.stored {
 		var err error
