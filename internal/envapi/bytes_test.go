@@ -307,7 +307,7 @@ func TestBytesGetProxied(t *testing.T) {
 		{"not hex", http.MethodGet, "/bytes/" + ref[:62] + "zz", nil, false},
 		{"zero reference", http.MethodGet, "/bytes/" + string(bytes.Repeat([]byte("0"), 64)), nil, false},
 		{"zero encrypted reference", http.MethodGet, "/bytes/" + string(bytes.Repeat([]byte("0"), 64)) + ref, nil, false},
-		{"act", http.MethodGet, "/bytes/" + ref, map[string]string{"Swarm-Act": "true"}, false},
+		{"act without access control", http.MethodGet, "/bytes/" + ref, map[string]string{"Swarm-Act-Publisher": testPublisher, "Swarm-Act-History-Address": ref}, false},
 		{"act publisher on head", http.MethodHead, "/bytes/" + ref, map[string]string{"Swarm-Act-Publisher": "02ab"}, false},
 		{"cache off", http.MethodGet, "/bytes/" + ref, map[string]string{"Swarm-Cache": "false"}, false},
 		{"cache off on head", http.MethodHead, "/bytes/" + ref, map[string]string{"Swarm-Cache": "0"}, false},
