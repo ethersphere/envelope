@@ -27,11 +27,15 @@ jobs:
         uses: actions/checkout@v7
         with:
           path: envelope
+      - name: Read bee commit
+        run: echo "BEE_COMMIT=$(cat envelope/BEE_COMMIT)" >> "$GITHUB_ENV"
+        working-directory: .
+        shell: bash
       - name: Checkout bee
         uses: actions/checkout@v7
         with:
           repository: ethersphere/bee
-          ref: cli-embedding-poc
+          ref: ${{ env.BEE_COMMIT }}
           path: bee
       - name: Setup Go
         uses: actions/setup-go@v7

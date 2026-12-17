@@ -1,16 +1,18 @@
 # Build: docker build -t envelope .
 # go.mod replaces bee with ../bee, so the build clones bee next to the
-# envelope. BEE_REF picks the bee commit or branch; pin a commit for releases.
+# envelope, at the commit in BEE_COMMIT. BEE_REF overrides it with another
+# bee commit, branch or tag.
 FROM golang:1.27 AS build
 
 ARG BEE_REPO=https://github.com/ethersphere/bee.git
-ARG BEE_REF=cli-embedding-poc
+ARG BEE_REF=
 
 WORKDIR /src
+COPY BEE_COMMIT ./
 # Blobless rather than shallow: the Makefile reads bee's version from its
 # latest tag, which a shallow clone doesn't have.
 RUN git init -q bee \
-    && git -C bee fetch -q --filter=blob:none --tags "$BEE_REPO" "$BEE_REF" \
+    && git -C bee fetch -q --filter=blob:none --tags "$BEE_REPO" "${BEE_REF:-$(cat BEE_COMMIT)}" \
     && git -C bee checkout -q FETCH_HEAD
 
 WORKDIR /src/envelope

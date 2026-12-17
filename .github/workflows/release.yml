@@ -6,14 +6,14 @@ on:
   workflow_dispatch:
     inputs:
       bee_ref:
-        description: bee branch, tag or commit to embed
-        default: cli-embedding-poc
+        description: bee branch, tag or commit to embed (default is BEE_COMMIT)
+        default: ""
   push:
     tags: ["v*"]
 
 env:
   GOWORK: "off"
-  BEE_REF: ${{ inputs.bee_ref || 'cli-embedding-poc' }}
+  BEE_REF: ${{ inputs.bee_ref }}
 
 jobs:
   binaries:
@@ -27,6 +27,8 @@ jobs:
         uses: actions/checkout@v7
         with:
           path: envelope
+      - name: Read bee commit
+        run: echo "BEE_REF=${BEE_REF:-$(cat BEE_COMMIT)}" >> "$GITHUB_ENV"
       # go.mod replaces bee with ../bee. Full history for bee's version tag.
       - name: Checkout bee
         uses: actions/checkout@v7
@@ -62,7 +64,9 @@ jobs:
       - name: Checkout envelope
         uses: actions/checkout@v7
       - name: Build image
-        run: docker build --build-arg BEE_REF="$BEE_REF" -t envelope:ci .
+        run: |
+          ref=${BEE_REF:-$(cat BEE_COMMIT)}
+          docker build --build-arg BEE_REF="$ref" --label "org.ethswarm.bee.ref=$ref" -t envelope:ci .
       - name: Smoke test
         run: |
           docker run --rm envelope:ci envelope-info

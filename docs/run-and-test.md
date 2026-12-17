@@ -32,12 +32,13 @@ The idea: clients move to the envelope port now, and endpoints then move from "f
 
 ## 1. Get the code
 
-The envelope's `go.mod` has `replace github.com/ethersphere/bee/v2 => ../bee`, so bee must sit next to the envelope, on the `cli-embedding-poc` branch. Run the commands below from the folder that holds both clones.
+The envelope's `go.mod` has `replace github.com/ethersphere/bee/v2 => ../bee`, so bee must sit next to the envelope, at the commit in the envelope's `BEE_COMMIT` file (on the `cli-embedding-poc` branch). Run the commands below from the folder that holds both clones.
 
 ```sh
 git clone https://github.com/ethersphere/envelope.git
 git clone -b cli-embedding-poc https://github.com/ethersphere/bee.git
-# later: git -C bee pull && git -C envelope pull
+git -C bee checkout "$(cat envelope/BEE_COMMIT)"
+# later: git -C envelope pull && git -C bee fetch && git -C bee checkout "$(cat envelope/BEE_COMMIT)"
 ```
 
 Bee's `master` doesn't have the hooks or `RPCService`, so the envelope doesn't build against it.
@@ -315,4 +316,4 @@ This is the only test with a real network: a direct upload pushed to peers, and 
 - **ACT on `/bytes`:** on testnet (2026-12-16, the same light node) each port made an ACT upload (`Swarm-Act: true`, deferred, not asking for encryption) and a second version under the history it returned. Both ports answered alike: 201, an 81-byte reference, `Swarm-Encryption-Forced: true`, the second upload keeping the history. Each of the four references decrypted and read back on both ports with the node's public key (`GET /addresses`), with the same ETag on both; a timestamp before the history gave 404 `act or history entry not found` on both. The tags had the same shape (6 chunks for a first upload, 3 for a second, the first one's tag naming the access control trie), and bee's API logged none of the envelope port's requests. The pusher synced the chunks it found peers for, for both ports' uploads alike ("no peer found" for the rest, as in task 13.1).
 - **Grantee lists:** on testnet (2026-12-16, the same light node) a list of two grantees was created on each port and listed on both (the same keys), then updated from the other port (one added, one revoked: 200 and a new history), and the updated list read the same on both ports; revoking the removed key again gave 400 `revoked key not in grantee list` on both. Bee's API logged none of the envelope port's 8 grantee requests.
 - **Retrieving a real chunk in-process:** this needs peers. The isolated node has none, so T4 shows the path, not a successful fetch.
-- **CI:** GitHub Actions runs on every pull request and push to `main`. `ci.yml`: build, vet, lint, a compile for every release platform, unit tests with the race detector on Linux, unit tests on macOS and Windows, and the conformance suite against bee and the envelope on an isolated node with a test-only postage batch. `docker.yml` builds the image when its inputs change; `codeql.yml` scans the code. Because `go.mod` uses `replace => ../bee`, the workflows check out ethersphere/bee `cli-embedding-poc` next to the envelope. The manual tests above are still manual.
+- **CI:** GitHub Actions runs on every pull request and push to `main`. `ci.yml`: build, vet, lint, a compile for every release platform, unit tests with the race detector on Linux, unit tests on macOS and Windows, and the conformance suite against bee and the envelope on an isolated node with a test-only postage batch. `docker.yml` builds the image when its inputs change; `codeql.yml` scans the code. Because `go.mod` uses `replace => ../bee`, the workflows check out ethersphere/bee at the commit in `BEE_COMMIT` next to the envelope. The manual tests above are still manual.

@@ -5,7 +5,7 @@
 - [ ] I have added tests to cover my changes.
 - [ ] I have added or updated fuzz targets for any code handling untrusted input (`make fuzz FUZZPKG=./<pkg>/...`).
 - [ ] The conformance suite passes against bee and the envelope (CI runs it; locally `make test-conformance-node`).
-- [ ] If this needs a change on bee's `cli-embedding-poc` branch, it is pushed there first, and linked below.
+- [ ] If this needs a change on bee's `cli-embedding-poc` branch, it is pushed there first, linked below, and its commit is in `BEE_COMMIT`.
 
 ### Description
 <!--Please include a summary of the change and which issue is fixed.-->

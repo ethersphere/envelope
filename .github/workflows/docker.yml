@@ -9,6 +9,7 @@ on:
     paths:
       - Dockerfile
       - .dockerignore
+      - BEE_COMMIT
       - go.mod
       - go.sum
       - .github/workflows/docker.yml
@@ -16,6 +17,7 @@ on:
     paths:
       - Dockerfile
       - .dockerignore
+      - BEE_COMMIT
       - go.mod
       - go.sum
       - .github/workflows/docker.yml
@@ -35,7 +37,7 @@ jobs:
       - name: Checkout envelope
         uses: actions/checkout@v7
       - name: Build image
-        run: docker build --build-arg BEE_REF=cli-embedding-poc -t envelope:ci .
+        run: docker build -t envelope:ci .
       - name: Smoke test
         run: |
           docker run --rm envelope:ci envelope-info

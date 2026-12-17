@@ -39,6 +39,12 @@ checkout must sit next to this repository, on the
 [`cli-embedding-poc`](https://github.com/ethersphere/bee/tree/cli-embedding-poc)
 branch of ethersphere/bee. Bee's `master` does not have the hooks yet.
 
+[`BEE_COMMIT`](BEE_COMMIT) holds the bee commit the envelope is tested with.
+CI, CodeQL, the Docker image and the release build all use it, and
+`envelope-info` prints the bee version and commit a binary embeds. To move to
+a newer bee, push the bee change first, then put its commit in `BEE_COMMIT`
+in the same pull request as the envelope change that needs it.
+
 ## Build and run
 
 ```sh
@@ -72,8 +78,8 @@ localhost so that clients only reach the envelope.
 ## Docker
 
 ```sh
-docker build -t envelope .                                  # bee from cli-embedding-poc
-docker build --build-arg BEE_REF=<bee commit> -t envelope .  # pinned bee
+docker build -t envelope .                                 # bee at BEE_COMMIT
+docker build --build-arg BEE_REF=<bee ref> -t envelope .    # another bee commit or branch
 docker run -e BEE_ENVELOPE_API_ADDR=:1733 -p 127.0.0.1:1733:1733 -p 1634:1634 \
   -v bee-data:/home/bee/.bee envelope start ...
 ```
