@@ -11,6 +11,7 @@ import (
 	"encoding/hex"
 	"net/http"
 	"testing"
+	"time"
 )
 
 // randomHex returns n random bytes in hex.
@@ -23,17 +24,27 @@ func randomHex(t *testing.T, n int) string {
 	return hex.EncodeToString(b)
 }
 
-// TestPSSSend checks POST /pss/send/{topic}/{targets} with the node's batch:
-// 201 once the message is pushed. The node must be able to push (see
-// canPush); on an isolated light node bee answers 500 "pss send failed".
+// TestPSSSend checks POST /pss/send/{topic}/{targets} with the node's batch.
+// With peers: 201 once the message is pushed. Without, bee fails at once
+// with 500 "pss send failed" (no peer to push to, or, on a full node, the
+// startup warmup that never ends without peers); it doesn't wait for peers
+// as uploads do.
 func TestPSSSend(t *testing.T) {
 	t.Parallel()
 	base := target(t)
 	header := map[string]string{"Swarm-Postage-Batch-Id": batch(t)}
-	canPush(t, base.String())
 
+	if connectedPeers(t, base.String()) > 0 {
+		resp := do(t, base, request{method: http.MethodPost, path: "/pss/send/conformance/ab", header: header, body: "hello"})
+		wantStatusMessage(t, resp, http.StatusCreated, "Created")
+		return
+	}
+	start := time.Now()
 	resp := do(t, base, request{method: http.MethodPost, path: "/pss/send/conformance/ab", header: header, body: "hello"})
-	wantStatusMessage(t, resp, http.StatusCreated, "Created")
+	wantStatusMessage(t, resp, http.StatusInternalServerError, "pss send failed")
+	if d := time.Since(start); d > 10*time.Second {
+		t.Fatalf("answered after %s: a send without peers fails at once", d)
+	}
 }
 
 // TestPSSSendErrors checks POST /pss/send answers to requests bee refuses

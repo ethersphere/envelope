@@ -24,6 +24,7 @@ import (
 
 	"github.com/ethersphere/bee/v2/pkg/log"
 	"github.com/ethersphere/bee/v2/pkg/node"
+	"github.com/ethersphere/bee/v2/pkg/swarm"
 	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
 )
@@ -54,6 +55,13 @@ type Api struct {
 	logger log.Logger
 	beeURL *url.URL        // base URL of the bee API that proxied routes forward to
 	chunks node.RPCService // in-process access to the node's netstore; nil when no node
+	// rpc is the node's RPC service without the wait for peers, for PSS
+	// sends, which bee fails at once without peers; nil when no node.
+	rpc node.RPCService
+	// overlay is the node's overlay address, to tell its own receipts.
+	overlay swarm.Address
+	// stabilized reports whether the node is past its startup warmup.
+	stabilized func() bool
 	// stamping is the node's stamping state, for uploads the envelope stamps
 	// itself; nil when no node.
 	stamping *node.Stamping
@@ -189,6 +197,9 @@ func (s *Server) start(ctx context.Context, b *node.Bee, cfg *viper.Viper) (stri
 			delay = noPeerRetryDelay
 		}
 		api.chunks = waitForPeers{RPCService: b.RPCService, delay: delay}
+		api.rpc = b.RPCService
+		api.overlay = b.Overlay
+		api.stabilized = b.Stabilized
 		api.stamping = b.Stamping
 		api.uploads = b.Uploads
 		api.pins = b.Pinning
@@ -243,6 +254,8 @@ func checkSeams(b *node.Bee) error {
 		nil  bool
 	}{
 		{"RPCService", b.RPCService == nil},
+		{"Overlay", b.Overlay.IsZero()},
+		{"Stabilized", b.Stabilized == nil},
 		{"Stamping", b.Stamping == nil},
 		{"Uploads", b.Uploads == nil},
 		{"Pinning", b.Pinning == nil},

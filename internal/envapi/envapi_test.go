@@ -265,6 +265,8 @@ func TestStopEndsLongUploads(t *testing.T) {
 	s := &Server{timeout: 200 * time.Millisecond}
 	b := &node.Bee{
 		RPCService:    chunks,
+		Overlay:       swarm.RandAddress(t),
+		Stabilized:    func() bool { return true },
 		Stamping:      e.stamping,
 		Uploads:       newUploadStore(t),
 		Pinning:       &testPins{},
@@ -405,6 +407,8 @@ func TestStartNeedsSeams(t *testing.T) {
 	full := func() *node.Bee {
 		return &node.Bee{
 			RPCService:    &fakeChunks{},
+			Overlay:       swarm.RandAddress(t),
+			Stabilized:    func() bool { return true },
 			Stamping:      &node.Stamping{},
 			Uploads:       newUploadStore(t),
 			Pinning:       &testPins{},
@@ -417,6 +421,8 @@ func TestStartNeedsSeams(t *testing.T) {
 		unset func(*node.Bee)
 	}{
 		{"RPCService", func(b *node.Bee) { b.RPCService = nil }},
+		{"Overlay", func(b *node.Bee) { b.Overlay = swarm.ZeroAddress }},
+		{"Stabilized", func(b *node.Bee) { b.Stabilized = nil }},
 		{"Stamping", func(b *node.Bee) { b.Stamping = nil }},
 		{"Uploads", func(b *node.Bee) { b.Uploads = nil }},
 		{"Pinning", func(b *node.Bee) { b.Pinning = nil }},

@@ -139,6 +139,8 @@ func TestStartWaitsForPeers(t *testing.T) {
 	s := &Server{noPeerRetry: time.Millisecond}
 	addr, err := s.start(t.Context(), &node.Bee{
 		RPCService:    chunks,
+		Overlay:       swarm.RandAddress(t),
+		Stabilized:    func() bool { return true },
 		Stamping:      &node.Stamping{},
 		Uploads:       newUploadStore(t),
 		Pinning:       &testPins{},

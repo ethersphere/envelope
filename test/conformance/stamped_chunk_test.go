@@ -55,15 +55,21 @@ func canPush(t *testing.T, base string) {
 	if n.BeeMode == "full" {
 		return
 	}
+	if connectedPeers(t, base) == 0 {
+		t.Skipf("%s node without peers: a direct upload would wait for peers", n.BeeMode)
+	}
+}
+
+// connectedPeers returns how many peers the node is connected to.
+func connectedPeers(t *testing.T, base string) int {
+	t.Helper()
 	var topo struct {
 		Connected int `json:"connected"`
 	}
-	if resp := do(t, u, request{path: "/topology"}); resp.status != http.StatusOK || json.Unmarshal([]byte(resp.body), &topo) != nil {
+	if resp := do(t, mustURL(t, base), request{path: "/topology"}); resp.status != http.StatusOK || json.Unmarshal([]byte(resp.body), &topo) != nil {
 		t.Fatalf("GET /topology: status %d, body %s", resp.status, resp.body)
 	}
-	if topo.Connected == 0 {
-		t.Skipf("%s node without peers: a direct upload would wait for peers", n.BeeMode)
-	}
+	return topo.Connected
 }
 
 // TestStampedChunkUpload checks POST /chunks with a stamp the client signed

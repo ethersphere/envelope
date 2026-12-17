@@ -233,7 +233,8 @@ if [ "$target" = envelope ] && [ -n "$geth" ]; then
 		"POST /envelope/" \
 		"GET /tags" "POST /tags" "PATCH /tags/" "DELETE /tags/" \
 		"GET /stewardship/" "PUT /stewardship/" \
-		"POST /pins/" "GET /pins" "DELETE /pins/"; do
+		"POST /pins/" "GET /pins" "DELETE /pins/" \
+		"POST /pss/send/"; do
 		method=${route%% *}
 		path=${route#* }
 		if ! grep -aqE "\"msg\"=\"envelope api access\".*\"method\"=\"$method\" \"host\"=\"[^\"]*\" \"uri\"=\"(/v1)?$path" "$log"; then

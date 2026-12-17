@@ -369,6 +369,21 @@ func (api *Api) newRouter() http.Handler {
 	handleAPI("GET /pins", pins(false, func(w http.ResponseWriter, r *http.Request, _ swarm.Address) { api.listPinsHandler(w, r) }))
 	handleAPI("GET /pins/check", pins(true, api.pinCheckHandler))
 
+	// PSS send: POST /pss/send/{topic}/{targets} with a batch ID wraps the
+	// message, stamps it with the node's stamping state and pushes it
+	// through the node's Put (pss.go). Bee gets requests it would refuse,
+	// batch IDs of other lengths and bodies over its limit.
+	handleAPI("POST /pss/send/{topic}/{targets}", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		req, ok := api.inProcessPSSSend(r)
+		if !ok {
+			proxy.ServeHTTP(w, r)
+			return
+		}
+		handlers.CompressHandler(own(func(w http.ResponseWriter, r *http.Request) {
+			api.pssSendHandler(w, r, req)
+		})).ServeHTTP(w, r)
+	}))
+
 	// Grantee lists: POST /grantee and PATCH /grantee/{address} with a
 	// batch ID create and update the node's ACT grantee list with the node's
 	// access control, stamping the chunks with the node's stamping state and
