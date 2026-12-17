@@ -45,6 +45,11 @@ CI, CodeQL, the Docker image and the release build all use it, and
 a newer bee, push the bee change first, then put its commit in `BEE_COMMIT`
 in the same pull request as the envelope change that needs it.
 
+The envelope answers as bee's API does, so it copies bee's messages, limits
+and handlers. The tests in `internal/envapi/beecopy_test.go` read bee's source
+and fail after a bump that changes what the envelope copied: they name the bee
+function, message or value and the envelope code to update.
+
 ## Build and run
 
 ```sh

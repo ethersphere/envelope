@@ -86,6 +86,14 @@ go test ./cmd/bee/cmd/          # the hooks: post-start, pre-shutdown, the stamp
 cd ..
 ```
 
+`internal/envapi/beecopy_test.go` checks the envelope's copies of bee against bee's source at `BEE_COMMIT`, so a bee bump that changes one fails `make test`:
+
+| Test | Checks |
+|---|---|
+| `TestAnswersAreBees` | Every status and message an envelope handler answers with is one bee's `pkg/api` answers with. The three the envelope answers alone are listed with a reason; an entry bee starts answering, or the envelope stops, fails too. It checks messages, not routes: bee changing the status of a message on one route while another route keeps it is caught only by `TestBeeFuncsUnchanged` |
+| `TestValuesAreBees` | The PSS and tag body limits, the `GET /tags` default limit, the pin traversal concurrency, bee's API idle timeout (the proxy keeps its connections below it) and the CORS header list |
+| `TestBeeFuncsUnchanged` | A fingerprint of each bee handler the envelope copies or mirrors (37, comments aside). When one fails, port bee's change to the envelope code it names, then pin the fingerprint it prints. Functions those handlers call are not covered |
+
 What the bee tests check for the envelope, besides `Get`/`Put` themselves:
 
 | Bee test | Checks |
