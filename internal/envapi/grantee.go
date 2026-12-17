@@ -249,64 +249,42 @@ func (api *Api) granteeWriteHandler(w http.ResponseWriter, r *http.Request, req 
 	}
 	// The write ends before the answer, whatever it is, and the issuer's
 	// counters are saved, as bee does when its upload session ends.
-	answered := false
-	respond := func(status int, body any) {
-		_ = save()
-		answered = true
-		jsonhttp.Respond(w, status, body)
+	upload, err := api.newUpload(r.Context(), stamper, save, req.stored, req.pin, tag)
+	if err != nil {
+		api.log().Debug("putter failed", "tag", tag, "error", err)
+		api.log().Error(nil, "putter failed")
+		jsonhttp.BadRequest(w, nil)
+		return
 	}
-	defer func() {
-		if !answered {
-			_ = save()
-		}
-	}()
-
-	var putter bytesPutter
-	if req.stored {
-		session, err := api.uploads.Upload(r.Context(), req.pin, tag)
-		if err != nil {
-			api.log().Debug("putter failed", "tag", tag, "error", err)
-			api.log().Error(nil, "putter failed")
-			respond(http.StatusBadRequest, nil)
-			return
-		}
-		putter = &storePutter{session: session, stamper: stamper}
-	} else {
-		putter = newPushPutter(r.Context(), api.chunks, stamper)
-	}
+	defer upload.abort()
 
 	ctx := r.Context()
-	ls := api.granteeLoadSaver(ctx, putter, false, req.rLevel)
-	gls := api.granteeLoadSaver(ctx, putter, true, req.rLevel)
+	ls := api.granteeLoadSaver(ctx, upload, false, req.rLevel)
+	gls := api.granteeLoadSaver(ctx, upload, true, req.rLevel)
 	granteeRef, encryptedRef, historyRef, actRef, err := api.access.UpdateHandler(ctx, ls, gls, req.list, req.history, api.access.Publisher, add, revoke)
 	if err != nil {
-		putter.cleanup()
+		upload.abort()
 		api.log().Debug("failed to "+verb+" grantee list", "error", err)
 		api.log().Error(nil, "failed to "+verb+" grantee list")
 		status, msg := granteeUpdateError(err, patch)
-		respond(status, msg)
+		jsonhttp.Respond(w, status, msg)
 		return
 	}
 
-	for _, d := range []struct {
-		ref  swarm.Address
-		name string
-	}{{actRef, "act"}, {historyRef, "history"}, {granteeRef, "grantees"}} {
-		if err := putter.done(d.ref); err != nil {
-			putter.cleanup()
-			api.log().Debug("done split "+d.name+" failed", "error", err)
-			api.log().Error(nil, "done split "+d.name+" failed")
-			respond(http.StatusInternalServerError, "done split "+d.name+" failed")
-			return
-		}
+	names := []string{"act", "history", "grantees"}
+	if i, err := upload.commit(actRef, historyRef, granteeRef); err != nil {
+		api.log().Debug("done split "+names[i]+" failed", "error", err)
+		api.log().Error(nil, "done split "+names[i]+" failed")
+		jsonhttp.InternalServerError(w, "done split "+names[i]+" failed")
+		return
 	}
 
 	resp := granteeResponse{Reference: encryptedRef, HistoryReference: historyRef}
 	if patch {
-		respond(http.StatusOK, resp)
+		jsonhttp.OK(w, resp)
 		return
 	}
-	respond(http.StatusCreated, resp)
+	jsonhttp.Created(w, resp)
 }
 
 // granteeKeys reads the body of a grantee list write and parses its keys as

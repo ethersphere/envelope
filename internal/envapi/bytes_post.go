@@ -183,24 +183,20 @@ func (api *Api) bytesPostHandler(w http.ResponseWriter, r *http.Request, req spl
 		return
 	}
 
-	var putter bytesPutter
-	if req.stored {
-		session, err := api.uploads.Upload(r.Context(), req.pin, tag)
-		if err != nil {
-			api.log().Debug("get putter failed", "tag", tag, "error", err)
-			api.log().Error(nil, "get putter failed")
-			jsonhttp.BadRequest(w, nil)
-			return
-		}
-		putter = &storePutter{session: session, stamper: stamper}
-	} else {
-		putter = newPushPutter(r.Context(), api.chunks, stamper)
+	upload, err := api.newUpload(r.Context(), stamper, save, req.stored, req.pin, tag)
+	if err != nil {
+		api.log().Debug("get putter failed", "tag", tag, "error", err)
+		api.log().Error(nil, "get putter failed")
+		jsonhttp.BadRequest(w, nil)
+		return
 	}
-	reference, err := builder.FeedPipeline(r.Context(), builder.NewPipelineBuilder(r.Context(), putter, req.encrypt, req.rLevel), r.Body)
+	defer upload.abort()
+	reference, err := builder.FeedPipeline(r.Context(), builder.NewPipelineBuilder(r.Context(), upload, req.encrypt, req.rLevel), r.Body)
 	// The upload ends before the answer, whatever it is: every push is over,
-	// or the stored chunks are committed (or dropped after a failed split),
-	// and the issuer's counters are saved, as bee does when its upload
-	// session ends.
+	// or the stored chunks are committed (or dropped on any failure, a
+	// failed commit included, so neither the pusher nor a half pin is left
+	// with them), and the issuer's counters are saved, as bee does when its
+	// upload session ends.
 	var (
 		pushErr            error
 		actErr             error
@@ -208,19 +204,13 @@ func (api *Api) bytesPostHandler(w http.ResponseWriter, r *http.Request, req spl
 		historyReference   swarm.Address
 	)
 	if err == nil && req.act {
-		encryptedReference, historyReference, actErr = api.actEncrypt(r.Context(), putter, reference, req.history, req.rLevel)
+		encryptedReference, historyReference, actErr = api.actEncrypt(r.Context(), upload, reference, req.history, req.rLevel)
 	}
-	switch {
-	case err != nil || actErr != nil:
-		putter.cleanup()
-	default:
-		// Bee cleans up on any error answer, a failed commit included: the
-		// session's chunks are not left for the pusher, nor a half pin.
-		if pushErr = putter.done(reference); pushErr != nil {
-			putter.cleanup()
-		}
+	if err == nil && actErr == nil {
+		_, pushErr = upload.commit(reference)
+	} else {
+		upload.abort()
 	}
-	_ = save()
 	if err != nil {
 		api.log().Debug("split write all failed", "error", err)
 		api.log().Error(nil, "split write all failed")
