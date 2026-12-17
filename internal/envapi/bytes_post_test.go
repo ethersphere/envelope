@@ -193,6 +193,57 @@ func TestBytesPostV1(t *testing.T) {
 	}
 }
 
+// TestBytesPostRepeatedContent checks that a direct POST /bytes of data with
+// repeated 4 KB blocks pushes each distinct chunk once: every copy of a
+// chunk is stamped with the same index and a later timestamp, and a storer
+// refuses a stamp older than the one it holds.
+func TestBytesPostRepeatedContent(t *testing.T) {
+	block := make([]byte, swarm.ChunkSize)
+	_, _ = rand.Read(block)
+	data := append(make([]byte, 16*swarm.ChunkSize), bytes.Repeat(block, 40)...)
+	data = append(data, block[:1000]...)
+
+	e := newStampingEnv(t, usableBatch())
+	chunks := &fakeChunks{}
+	env, bee := stampEnv(t, chunks, e.stamping)
+	status, _, body := postBytes(t, env+"/bytes", data, directUpload(e.batch.id, "Swarm-Redundancy-Level", "0"))
+	var got struct {
+		Reference swarm.Address `json:"reference"`
+	}
+	if status != http.StatusCreated || json.Unmarshal(body, &got) != nil || bee.method != "" {
+		t.Fatalf("got %d %s, bee %q; want 201 served in-process", status, body, bee.method)
+	}
+	wantRef, wantChunks := splitOffline(t, data, false, redundancy.NONE)
+	if !got.Reference.Equal(wantRef) {
+		t.Fatalf("reference %s, want %s", got.Reference, wantRef)
+	}
+	pushes := map[string]int{}
+	for _, up := range chunks.uploads {
+		pushes[up.addr.String()]++
+		e.checkStamp(t, up, up.addr)
+	}
+	if len(pushes) != len(wantChunks) {
+		t.Fatalf("pushed %d distinct chunks, want %d", len(pushes), len(wantChunks))
+	}
+	for a, n := range pushes {
+		if n != 1 {
+			t.Fatalf("chunk %s pushed %d times, want once", a, n)
+		}
+	}
+
+	chunks.chunks = map[string][]byte{}
+	for _, up := range chunks.uploads {
+		chunks.chunks[up.addr.String()] = up.data
+	}
+	reader, _, err := joiner.New(t.Context(), rpcChunkGetter{rpc: chunks}, discardPutter{}, got.Reference, redundancy.NONE)
+	if err != nil {
+		t.Fatalf("join: %v", err)
+	}
+	if joined, err := io.ReadAll(reader); err != nil || !bytes.Equal(joined, data) {
+		t.Fatalf("joined %d bytes (%v), want the %d uploaded", len(joined), err, len(data))
+	}
+}
+
 // TestBytesPostRouting checks which POST /bytes requests the envelope serves
 // itself and which go to bee: only direct uploads with a batch ID, no pinning
 // and no ACT, whose headers all parse as bee parses them.

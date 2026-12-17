@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
+	"sync"
 
 	beeapi "github.com/ethersphere/bee/v2/pkg/api"
 	"github.com/ethersphere/bee/v2/pkg/file/pipeline/builder"
@@ -335,30 +336,61 @@ func (p *storePutter) cleanup() { _ = p.session.Cleanup() }
 // stamps each chunk as it comes, so a full bucket fails the split as in bee,
 // and pushes it through the node's RPC service in the background, as bee's
 // direct upload session does. The first failed push stops the others.
+//
+// A chunk that comes again in the same upload, as repeated content makes, is
+// pushed only once. Each stamp of it has the same index and a later
+// timestamp, and a storer refuses a stamp older than the one it holds, so
+// pushing every copy could send an older stamp after a newer one.
 type pushPutter struct {
 	ctx     context.Context
 	eg      *errgroup.Group
 	chunks  node.RPCService
 	stamper postage.Stamper
+
+	mu   sync.Mutex
+	seen map[string]struct{}
 }
 
 func newPushPutter(ctx context.Context, chunks node.RPCService, stamper postage.Stamper) *pushPutter {
 	eg, ctx := errgroup.WithContext(ctx)
 	eg.SetLimit(pusher.ConcurrentPushes)
-	return &pushPutter{ctx: ctx, eg: eg, chunks: chunks, stamper: stamper}
+	return &pushPutter{ctx: ctx, eg: eg, chunks: chunks, stamper: stamper, seen: make(map[string]struct{})}
 }
 
 func (p *pushPutter) Put(_ context.Context, ch swarm.Chunk) error {
+	if !p.first(ch.Address()) {
+		return nil
+	}
 	st, err := stamp(p.stamper, ch)
 	if err != nil {
 		return err
 	}
-	return p.push(ch, st)
+	return p.start(ch, st)
+}
+
+// first reports whether addr comes for the first time in this upload, and
+// records it.
+func (p *pushPutter) first(addr swarm.Address) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if _, ok := p.seen[addr.ByteString()]; ok {
+		return false
+	}
+	p.seen[addr.ByteString()] = struct{}{}
+	return true
 }
 
 // push pushes ch with st in the background, as Put does once it has stamped
-// the chunk.
+// the chunk, unless ch was pushed before in this upload.
 func (p *pushPutter) push(ch swarm.Chunk, st *postage.Stamp) error {
+	if !p.first(ch.Address()) {
+		return nil
+	}
+	return p.start(ch, st)
+}
+
+// start pushes ch with st in the background.
+func (p *pushPutter) start(ch swarm.Chunk, st *postage.Stamp) error {
 	b, err := st.MarshalBinary()
 	if err != nil {
 		return fmt.Errorf("marshal stamp: %w", err)

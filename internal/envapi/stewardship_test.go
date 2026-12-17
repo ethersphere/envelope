@@ -213,8 +213,8 @@ func chunkMap(t *testing.T, cs storage.ChunkStore) map[string][]byte {
 // TestStewardshipPutInProcess checks that PUT /stewardship re-uploads what
 // bee's own steward re-uploads, for bytes, encrypted bytes and a manifest at
 // each redundancy level: the same chunks and dispersed replicas, each pushed
-// once through the node service with a valid stamp of the node's batch, and
-// bee's 200 answer.
+// once through the node service (also when the content repeats) with a valid
+// stamp of the node's batch, and bee's 200 answer.
 func TestStewardshipPutInProcess(t *testing.T) {
 	levels := []struct {
 		header string // "" sends none: bee's default for PUT, MEDIUM
@@ -255,9 +255,12 @@ func TestStewardshipPutInProcess(t *testing.T) {
 				if len(got) != len(want) {
 					t.Errorf("pushed %d chunks, bee pushes %d", len(got), len(want))
 				}
-				for a, n := range want {
-					if got[a] != n {
-						t.Errorf("chunk %s pushed %d times, bee pushes it %d times", a, got[a], n)
+				// Bee pushes a chunk the traversal meets twice two times; the
+				// envelope pushes it once, so a stamp with an older timestamp
+				// never follows a newer one.
+				for a := range want {
+					if got[a] != 1 {
+						t.Errorf("chunk %s pushed %d times, want once", a, got[a])
 					}
 				}
 				for a := range got {
