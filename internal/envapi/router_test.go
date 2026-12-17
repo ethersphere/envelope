@@ -8,6 +8,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/json"
 	"io"
 	"net"
 	"net/http"
@@ -210,9 +211,21 @@ func TestChunksBeeUnavailable(t *testing.T) {
 	if err != nil {
 		t.Fatalf("post: %v", err)
 	}
+	b, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusBadGateway {
 		t.Fatalf("status = %d, want %d", resp.StatusCode, http.StatusBadGateway)
+	}
+	// JSON, as every error bee answers.
+	var body struct {
+		Code    int    `json:"code"`
+		Message string `json:"message"`
+	}
+	if ct := resp.Header.Get("Content-Type"); ct != "application/json; charset=utf-8" {
+		t.Fatalf("content type %q, want bee's JSON", ct)
+	}
+	if err := json.Unmarshal(b, &body); err != nil || body.Code != http.StatusBadGateway || !strings.HasPrefix(body.Message, "bee api unavailable: ") {
+		t.Fatalf("body %s: want bee's JSON error with the reason", b)
 	}
 }
 

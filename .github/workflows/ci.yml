@@ -9,6 +9,10 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+# Checkouts and artifacts only: the token needs no write access.
+permissions:
+  contents: read
+
 env:
   GOWORK: "off"
 
@@ -52,6 +56,10 @@ jobs:
         run: make test
       - name: Test with race detector
         run: make test-race
+      # linux/arm is a release target: run the tests as a 32-bit build too
+      # (int is 32 bits there, as on 386).
+      - name: Test as a 32-bit build
+        run: GOARCH=386 make test
 
   # The unit tests on macOS and Windows, as bee runs them. Linux runs them in
   # Check.

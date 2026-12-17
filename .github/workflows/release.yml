@@ -11,6 +11,10 @@ on:
   push:
     tags: ["v*"]
 
+# Nothing is published, so the token needs no write access.
+permissions:
+  contents: read
+
 env:
   GOWORK: "off"
   BEE_REF: ${{ inputs.bee_ref }}

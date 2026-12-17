@@ -120,3 +120,17 @@ func TestOwnRoutesAccessLogged(t *testing.T) {
 		t.Errorf("proxied /health was access-logged by the envelope: %q", got)
 	}
 }
+
+// TestProxyIdleBelowBee checks that the proxy drops idle connections to bee
+// before bee's API server closes them, so no request goes out on a
+// connection bee is closing.
+func TestProxyIdleBelowBee(t *testing.T) {
+	p := newBeeProxy(&url.URL{Scheme: "http", Host: "127.0.0.1:1"}, log.Noop)
+	tr, ok := p.Transport.(*http.Transport)
+	if !ok {
+		t.Fatalf("transport %T", p.Transport)
+	}
+	if tr.IdleConnTimeout <= 0 || tr.IdleConnTimeout >= beeIdleTimeout {
+		t.Fatalf("idle timeout %s, want it set and below bee's %s", tr.IdleConnTimeout, beeIdleTimeout)
+	}
+}

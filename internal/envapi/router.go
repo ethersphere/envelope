@@ -19,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 	"unicode/utf8"
 
 	beeapi "github.com/ethersphere/bee/v2/pkg/api"
@@ -42,6 +43,11 @@ const (
 	// from the shared config to know where to forward proxied calls.
 	optionBeeAPIAddr  = "api-addr"
 	defaultBeeAPIAddr = "127.0.0.1:1633"
+
+	// beeIdleTimeout is how long bee's API server keeps an idle connection
+	// (pkg/node). proxyIdleTimeout, the proxy's, stays below it.
+	beeIdleTimeout   = 30 * time.Second
+	proxyIdleTimeout = 20 * time.Second
 )
 
 // beeAPIURL resolves the base URL of the bee API that the node bootstraps.
@@ -67,14 +73,19 @@ func beeAPIURL(cfg *viper.Viper) (*url.URL, error) {
 // path, query, headers including Host, body) to the bee API and relays bee's
 // response — status, headers and body — back to the caller. Websocket upgrades
 // (e.g. /chunks/stream) are proxied as well. A failure to reach bee is logged
-// and answered with 502 Bad Gateway. Errors after bee's response has started
-// (bee cutting the body) go to the envelope logger, not the standard log.
+// and answered with 502 Bad Gateway, in bee's JSON error format. Errors after
+// bee's response has started (bee cutting the body) go to the envelope
+// logger, not the standard log.
 func newBeeProxy(target *url.URL, logger log.Logger) *httputil.ReverseProxy {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	// Forward the caller's Accept-Encoding as is. Otherwise the transport asks
 	// bee for gzip on its own, decompresses the reply and drops Content-Length,
 	// so callers that did not ask for gzip lose the length bee sent.
 	transport.DisableCompression = true
+	// Drop idle connections before bee does (its API server closes them after
+	// beeIdleTimeout): a request sent on a connection bee is closing fails,
+	// and a POST is not retried.
+	transport.IdleConnTimeout = proxyIdleTimeout
 	return &httputil.ReverseProxy{
 		Transport: transport,
 		ErrorLog:  newErrorLog(logger, "bee api proxy"),
@@ -92,7 +103,8 @@ func newBeeProxy(target *url.URL, logger log.Logger) *httputil.ReverseProxy {
 			} else {
 				logger.Error(err, msg, "method", r.Method, "path", r.URL.Path, "bee", target.String())
 			}
-			http.Error(w, fmt.Sprintf("%s: %v", msg, err), http.StatusBadGateway)
+			// JSON, as every error bee answers.
+			jsonhttp.BadGateway(w, fmt.Sprintf("%s: %v", msg, err))
 		},
 	}
 }

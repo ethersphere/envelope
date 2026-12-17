@@ -92,7 +92,7 @@ func (api *Api) inProcessTags(r *http.Request) (tagsList, bool) {
 		if !ok {
 			continue
 		}
-		n, err := strconv.ParseInt(v[0], 10, 64)
+		n, err := strconv.ParseInt(v[0], 10, strconv.IntSize)
 		if err != nil || n < 0 {
 			return tagsList{}, false
 		}

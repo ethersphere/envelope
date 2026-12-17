@@ -36,6 +36,14 @@ None of these changes what a client has to do: bee-js and bee-dashboard turn eve
 |---|---|---|---|
 | D6 | Requests and failures on the envelope's own routes | Logged under the `envelope` logger: access as "envelope api access", failures at error level with bee's messages | Under `node/api` |
 
+## Metrics and tracing
+
+| # | What | Envelope | Bee |
+|---|---|---|---|
+| D11 | Requests on the envelope's own routes | Not counted in bee's API metrics on `/metrics` (`bee_api_request_count`, `bee_api_response_duration_seconds`, `bee_api_response_code_count`, and the content, upload and download duration and speed histograms), and no tracing spans | Counted, and traced on the upload routes |
+
+This is a gap, not a choice: the envelope has no metrics or tracing of its own yet. Dashboards built on bee's API metrics see only the requests the envelope forwards. The node's own metrics (push, retrieval, the store) still count the work these routes do through the node's RPC.
+
 Requests the envelope forwards are logged by bee only. The access log of a route therefore depends on which of the two served it; `test/conformance/run.sh` uses that to check which routes the envelope served.
 
 ## Not differences

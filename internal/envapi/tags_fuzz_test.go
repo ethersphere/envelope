@@ -53,14 +53,14 @@ func FuzzInProcessTags(f *testing.F) {
 				q, _ := url.ParseQuery(rawQuery)
 				wantLimit := defaultTagsLimit
 				if v, ok := q["limit"]; ok {
-					n, err := strconv.ParseInt(v[0], 10, 64)
+					n, err := strconv.ParseInt(v[0], 10, strconv.IntSize)
 					if err != nil || n < 0 {
 						t.Fatalf("took limit %q", v[0])
 					}
 					wantLimit = int(n)
 				}
 				if v, ok := q["offset"]; ok {
-					if n, err := strconv.ParseInt(v[0], 10, 64); err != nil || n < 0 || int(n) != req.offset {
+					if n, err := strconv.ParseInt(v[0], 10, strconv.IntSize); err != nil || n < 0 || int(n) != req.offset {
 						t.Fatalf("took offset %q as %d", v[0], req.offset)
 					}
 				} else if req.offset != 0 {

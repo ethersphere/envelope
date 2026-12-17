@@ -356,3 +356,39 @@ func TestTagsRouting(t *testing.T) {
 		}
 	})
 }
+
+// TestTagsIntSize checks that offset and limit are parsed at the size of
+// int, as bee parses them: a value past it goes to bee, which answers 400,
+// instead of wrapping around (on 32-bit, 4294967297 would become 1).
+func TestTagsIntSize(t *testing.T) {
+	for _, q := range []string{"limit=4294967297", "offset=4294967297", "limit=9223372036854775808"} {
+		t.Run(q, func(t *testing.T) {
+			n, err := strconv.ParseInt(strings.SplitN(q, "=", 2)[1], 10, strconv.IntSize)
+			fits := err == nil && n >= 0
+			env, _ := tagsEnv(t, &errUploads{DB: newUploadStore(t)})
+			got := tagsDo(t, http.MethodGet, env+"/tags?"+q, nil, nil)
+			if fromBee := got.header.Get("X-From-Bee") == "yes"; fromBee == fits {
+				t.Fatalf("%d-bit int: forwarded %t, want %t", strconv.IntSize, fromBee, !fits)
+			}
+		})
+	}
+}
+
+// TestTagsDefaultLimit checks that GET /tags without a limit lists bee's
+// default page of 100 tags.
+func TestTagsDefaultLimit(t *testing.T) {
+	u := &errUploads{DB: newUploadStore(t)}
+	for range defaultTagsLimit + 1 {
+		if _, err := u.NewSession(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	env, _ := tagsEnv(t, u)
+	got := tagsDo(t, http.MethodGet, env+"/tags", nil, nil)
+	if got.status != http.StatusOK {
+		t.Fatalf("status %d %s", got.status, got.body)
+	}
+	if n := len(listedIDs(t, got.body)); n != 100 {
+		t.Fatalf("listed %d tags, want bee's default of 100", n)
+	}
+}
