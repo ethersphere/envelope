@@ -668,8 +668,7 @@ func chunkAddress(data []byte) (swarm.Address, error) {
 // chunkUploadError maps a Put error to the status and message bee's
 // POST /chunks gives for the same failure.
 func chunkUploadError(err error) (int, string) {
-	var chErr *node.ChunkError
-	if !errors.As(err, &chErr) || chErr.Code != node.ChunkErrorInvalid {
+	if !putRejected(err) {
 		// The push failed: bee reports it when the upload session ends.
 		if errors.Is(err, pusher.ErrCouldNotSync) {
 			return http.StatusInternalServerError, msgCouldNotSync

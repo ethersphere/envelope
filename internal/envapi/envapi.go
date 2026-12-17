@@ -90,6 +90,9 @@ type Server struct {
 
 	running atomic.Int64  // requests being handled
 	timeout time.Duration // for each stage of Stop; zero is shutdownTimeout
+	// noPeerRetry is how long a put waits for peers before it tries again;
+	// zero is noPeerRetryDelay.
+	noPeerRetry time.Duration
 
 	stopOnce sync.Once
 	stopErr  error
@@ -177,7 +180,11 @@ func (s *Server) start(ctx context.Context, b *node.Bee, cfg *viper.Viper) (stri
 		gate:               &stampGate{},
 	}
 	if b != nil {
-		api.chunks = b.RPCService
+		delay := s.noPeerRetry
+		if delay == 0 {
+			delay = noPeerRetryDelay
+		}
+		api.chunks = waitForPeers{RPCService: b.RPCService, delay: delay}
 		api.stamping = b.Stamping
 		api.uploads = b.Uploads
 		api.stewardship = b.Stewardship

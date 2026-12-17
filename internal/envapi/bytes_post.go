@@ -256,9 +256,7 @@ func (api *Api) bytesPostHandler(w http.ResponseWriter, r *http.Request, req spl
 // bytesPushError maps the first failed push of a POST /bytes upload to the
 // status and message bee's POST /bytes gives when its upload session ends.
 func bytesPushError(err error) (int, string) {
-	var chErr *node.ChunkError
-	if errors.As(err, &chErr) && chErr.Code == node.ChunkErrorInvalid &&
-		(errors.Is(err, postage.ErrNotUsable) || errors.Is(err, storage.ErrNotFound)) {
+	if putRejected(err) && (errors.Is(err, postage.ErrNotUsable) || errors.Is(err, storage.ErrNotFound)) {
 		return http.StatusUnprocessableEntity, msgBatchNotUsable
 	}
 	if errors.Is(err, pusher.ErrCouldNotSync) {
