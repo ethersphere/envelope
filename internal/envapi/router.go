@@ -230,6 +230,22 @@ func (api *Api) newRouter() http.Handler {
 		})).ServeHTTP(w, r)
 	}))
 
+	// File write: POST /bzz with a batch ID and a single file is split and
+	// stamped as POST /bytes is, then named in a manifest made with bee's
+	// manifest package and stored the same way (bzz_post.go). Bee gets
+	// directory uploads (Swarm-Collection, multipart/form-data), ACT,
+	// names bee refuses and headers it would refuse.
+	handleAPI("POST /bzz", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		req, ok := api.inProcessBzzPost(r)
+		if !ok {
+			proxy.ServeHTTP(w, r)
+			return
+		}
+		handlers.CompressHandler(own(func(w http.ResponseWriter, r *http.Request) {
+			api.bzzPostHandler(w, r, req)
+		})).ServeHTTP(w, r)
+	}))
+
 	// SOC write: POST /soc/{owner}/{id} with a caller's stamp or a batch ID
 	// and a validly signed chunk is served in-process the same way: a direct
 	// upload is pushed, a deferred or pinned one is put in the upload store.

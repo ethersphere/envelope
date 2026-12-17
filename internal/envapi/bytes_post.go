@@ -131,58 +131,22 @@ func (api *Api) inProcessSplitUpload(r *http.Request) (splitUpload, bool) {
 // where bee reports a failed sync or, if the batch is gone when its pusher
 // looks, nothing at all.
 func (api *Api) bytesPostHandler(w http.ResponseWriter, r *http.Request, req splitUpload) {
-	var tag uint64
-	if req.stored {
-		var err error
-		if tag, err = api.uploadTag(req.tag); err != nil {
-			api.log().Debug("get or create tag failed", "tag", req.tag, "error", err)
-			api.log().Error(nil, "get or create tag failed")
-			if errors.Is(err, storage.ErrNotFound) {
-				jsonhttp.NotFound(w, "tag not found")
-			} else {
-				jsonhttp.InternalServerError(w, "cannot get or create tag")
-			}
-			return
-		}
-	}
-
-	stamper, save, err := newStamper(api.stamping, req.batchID)
-	if err != nil {
-		api.log().Debug("get putter failed", "batch_id", hex.EncodeToString(req.batchID), "error", err)
-		api.log().Error(nil, "get putter failed")
-		if status, msg, ok := stamperError(err); ok {
-			jsonhttp.Respond(w, status, msg)
-		} else {
-			jsonhttp.BadRequest(w, nil)
-		}
+	up, ok := api.openSplitUpload(w, r, req, "get putter failed")
+	if !ok {
 		return
 	}
-
-	var putter bytesPutter
-	if req.stored {
-		session, err := api.uploads.Upload(r.Context(), req.pin, tag)
-		if err != nil {
-			api.log().Debug("get putter failed", "tag", tag, "error", err)
-			api.log().Error(nil, "get putter failed")
-			jsonhttp.BadRequest(w, nil)
-			return
-		}
-		putter = &storePutter{session: session, stamper: stamper}
-	} else {
-		putter = newPushPutter(r.Context(), api.chunks, stamper)
-	}
-	reference, err := builder.FeedPipeline(r.Context(), builder.NewPipelineBuilder(r.Context(), putter, req.encrypt, req.rLevel), r.Body)
+	reference, err := builder.FeedPipeline(r.Context(), builder.NewPipelineBuilder(r.Context(), up.putter, req.encrypt, req.rLevel), r.Body)
 	// The upload ends before the answer, whatever it is: every push is over,
 	// or the stored chunks are committed (or dropped after a failed split),
 	// and the issuer's counters are saved, as bee does when its upload
 	// session ends.
 	var pushErr error
 	if err != nil {
-		putter.cleanup()
+		up.putter.cleanup()
 	} else {
-		pushErr = putter.done(reference)
+		pushErr = up.putter.done(reference)
 	}
-	_ = save()
+	_ = up.save()
 	if err != nil {
 		api.log().Debug("split write all failed", "error", err)
 		api.log().Error(nil, "split write all failed")
@@ -200,15 +164,71 @@ func (api *Api) bytesPostHandler(w http.ResponseWriter, r *http.Request, req spl
 		jsonhttp.Respond(w, status, msg)
 		return
 	}
-	api.log().Debug("bytes uploaded", "reference", reference, "tag", tag, "pin", req.pin)
+	api.log().Debug("bytes uploaded", "reference", reference, "tag", up.tag, "pin", req.pin)
 
-	if tag != 0 {
-		w.Header().Set(beeapi.SwarmTagHeader, strconv.FormatUint(tag, 10))
+	if up.tag != 0 {
+		w.Header().Set(beeapi.SwarmTagHeader, strconv.FormatUint(up.tag, 10))
 	}
 	w.Header().Set(beeapi.AccessControlExposeHeaders, beeapi.SwarmTagHeader)
 	jsonhttp.Created(w, struct {
 		Reference swarm.Address `json:"reference"`
 	}{Reference: reference})
+}
+
+// openUpload is a split upload ready for its body: the putter its chunks
+// go to, the tag it goes under (0 for a direct upload), and save, which
+// saves the batch's counters once the upload is over.
+type openUpload struct {
+	putter splitPutter
+	save   func() error
+	tag    uint64
+}
+
+// openSplitUpload does what bee's POST /bytes and POST /bzz do before they
+// read the body: get or create the tag of a stored upload, then set up the
+// stamper and the putter. When one fails it answers as bee does and ok is
+// false. putterLog is the route's log message for a failed putter.
+func (api *Api) openSplitUpload(w http.ResponseWriter, r *http.Request, req splitUpload, putterLog string) (up openUpload, ok bool) {
+	if req.stored {
+		var err error
+		if up.tag, err = api.uploadTag(req.tag); err != nil {
+			api.log().Debug("get or create tag failed", "tag", req.tag, "error", err)
+			api.log().Error(nil, "get or create tag failed")
+			if errors.Is(err, storage.ErrNotFound) {
+				jsonhttp.NotFound(w, "tag not found")
+			} else {
+				jsonhttp.InternalServerError(w, "cannot get or create tag")
+			}
+			return openUpload{}, false
+		}
+	}
+
+	stamper, save, err := newStamper(api.stamping, req.batchID)
+	if err != nil {
+		api.log().Debug(putterLog, "batch_id", hex.EncodeToString(req.batchID), "error", err)
+		api.log().Error(nil, putterLog)
+		if status, msg, ok := stamperError(err); ok {
+			jsonhttp.Respond(w, status, msg)
+		} else {
+			jsonhttp.BadRequest(w, nil)
+		}
+		return openUpload{}, false
+	}
+	up.save = save
+
+	if req.stored {
+		session, err := api.uploads.Upload(r.Context(), req.pin, up.tag)
+		if err != nil {
+			api.log().Debug(putterLog, "tag", up.tag, "error", err)
+			api.log().Error(nil, putterLog)
+			jsonhttp.BadRequest(w, nil)
+			return openUpload{}, false
+		}
+		up.putter = &storePutter{session: session, stamper: stamper}
+	} else {
+		up.putter = newPushPutter(r.Context(), api.chunks, stamper)
+	}
+	return up, true
 }
 
 // bytesPushError maps the first failed push of a POST /bytes upload to the
@@ -243,10 +263,10 @@ func (api *Api) uploadTag(tag uint64) (uint64, error) {
 	return s.TagID, nil
 }
 
-// bytesPutter is what the upload pipeline writes the chunks of a POST /bytes
-// to. done ends a split that went through and returns the upload's first
+// splitPutter is what the upload pipeline writes the chunks of a
+// POST /bytes or POST /bzz to. done ends a split that went through and returns the upload's first
 // failure; cleanup ends a split that failed.
-type bytesPutter interface {
+type splitPutter interface {
 	storage.Putter
 	done(reference swarm.Address) error
 	cleanup()
