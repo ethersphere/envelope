@@ -73,6 +73,7 @@ GOWORK=off make test                       # or: make test-race
 GOWORK=off make vet lint                   # lint: 0 issues expected
 GOWORK=off make build-cross                # compiles for every release platform
 GOWORK=off make test-conformance-node TARGET=envelope   # starts a node, runs the conformance suite
+# with GETH set, it also checks that the envelope served its in-process routes itself
 
 # bee: the RPC service and the hooks the envelope uses
 cd ../bee
@@ -120,6 +121,7 @@ What the envelope tests cover:
 | `TestOwnRoutesAccessLogged` | Requests the envelope serves itself are access-logged ("envelope api access"); proxied ones are left to bee's log |
 | `TestOperatorErrorLogs` | Failures on the envelope's own routes (uploads, `/bytes` stamping, split and push, stamp signing, stamp reads, postage sync, label update, ACT uploads and downloads, grantee list writes and reads) are logged at error level, as bee does |
 | `TestV1RoutesInProcess` | Each route the envelope serves is served under `/v1` too; a `/v1` request it leaves to bee keeps its path |
+| `TestStartNeedsSeams` | The envelope refuses to start on a node that lacks a bee seam it serves from, and names it, instead of forwarding those routes to bee |
 | `TestStopWaitsForRequests`, `TestStopBeforeStart`, `TestStopEndsLongUploads`, `TestStopEndsLongRequests`, `TestStampGate` | `Server.Stop`, bee's pre-shutdown hook, waits for a request in flight before it returns, even after the node's context ends; past the timeout it refuses new stamps (a stamp being issued finishes first), closes the connections and waits for the handlers, for uploads and for requests that never stamp; it does nothing before start |
 | `TestBatchWritesInProcess`, `TestBatchWriteErrors`, `TestBatchWritesUnavailable`, `TestBatchWritesFallBackToBee`, `TestBatchCreateAddsIssuer` | In-process batch writes: the contract gets the path, `Immutable`, label and gas headers; bee's status for each contract error, 504 with the transaction hash on a receipt timeout; no chain, a write already running (429), sync running or failed, in bee's order; what goes to bee; a buy through bee's real contract client on a mock transaction service puts the batch in the node's issuers; `TestBatchWritesShareNodeLock`: a write running on bee's side gives 429 on the envelope's |
 | `TestOpenPrivateDir`, `TestOpenSameStateAsBee`, `TestOpenRecoversAfterCrash` (`internal/stamping`) | The envelope's stamping state: a private directory; bee reads what the envelope wrote and the other way round (going back to plain bee); after a crash the stamp issuers get their bucket counts back from the stamps in the store |

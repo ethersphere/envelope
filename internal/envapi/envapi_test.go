@@ -263,7 +263,14 @@ func TestStopEndsLongUploads(t *testing.T) {
 	cfg.Set(optionEnvelopeAPIAddr, "127.0.0.1:0")
 	cfg.Set(optionBeeAPIAddr, "127.0.0.1:1") // nothing is proxied
 	s := &Server{timeout: 200 * time.Millisecond}
-	addr, err := s.start(t.Context(), &node.Bee{RPCService: chunks, Stamping: e.stamping}, cfg)
+	b := &node.Bee{
+		RPCService:    chunks,
+		Stamping:      e.stamping,
+		Uploads:       newUploadStore(t),
+		Stewardship:   &fakeStewardship{},
+		AccessControl: &node.AccessControl{},
+	}
+	addr, err := s.start(t.Context(), b, cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -388,4 +395,55 @@ func TestStopEndsLongRequests(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("bee's side of the request was not canceled")
 	}
+}
+
+// TestStartNeedsSeams checks that the envelope refuses to start on a node
+// that lacks a seam it serves from, and names each one, rather than quietly
+// forwarding those routes to bee.
+func TestStartNeedsSeams(t *testing.T) {
+	full := func() *node.Bee {
+		return &node.Bee{
+			RPCService:    &fakeChunks{},
+			Stamping:      &node.Stamping{},
+			Uploads:       newUploadStore(t),
+			Stewardship:   &fakeStewardship{},
+			AccessControl: &node.AccessControl{},
+		}
+	}
+	for _, tc := range []struct {
+		name  string
+		unset func(*node.Bee)
+	}{
+		{"RPCService", func(b *node.Bee) { b.RPCService = nil }},
+		{"Stamping", func(b *node.Bee) { b.Stamping = nil }},
+		{"Uploads", func(b *node.Bee) { b.Uploads = nil }},
+		{"Stewardship", func(b *node.Bee) { b.Stewardship = nil }},
+		{"AccessControl", func(b *node.Bee) { b.AccessControl = nil }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b := full()
+			tc.unset(b)
+			cfg := viper.New()
+			cfg.Set(optionEnvelopeAPIAddr, "127.0.0.1:0")
+			_, err := (&Server{}).start(t.Context(), b, cfg)
+			if err == nil {
+				t.Fatal("started without " + tc.name)
+			}
+			if !strings.Contains(err.Error(), tc.name) {
+				t.Fatalf("error %q does not name %s", err, tc.name)
+			}
+		})
+	}
+
+	t.Run("all set", func(t *testing.T) {
+		cfg := viper.New()
+		cfg.Set(optionEnvelopeAPIAddr, "127.0.0.1:0")
+		s := &Server{}
+		if _, err := s.start(t.Context(), full(), cfg); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Stop(); err != nil {
+			t.Fatal(err)
+		}
+	})
 }

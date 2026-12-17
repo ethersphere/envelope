@@ -157,6 +157,9 @@ func (s *Server) start(ctx context.Context, b *node.Bee, cfg *viper.Viper) (stri
 	if err != nil {
 		return "", err
 	}
+	if err := checkSeams(b); err != nil {
+		return "", err
+	}
 	addr := cfg.GetString(optionEnvelopeAPIAddr)
 	ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", addr)
 	if err != nil {
@@ -212,6 +215,35 @@ func (s *Server) start(ctx context.Context, b *node.Bee, cfg *viper.Viper) (stri
 
 	logger.Info("envelope api listening", "address", ln.Addr().String())
 	return ln.Addr().String(), nil
+}
+
+// checkSeams returns an error naming each bee seam the envelope serves from
+// that the node left nil. Without it the envelope would forward those routes
+// to bee instead of serving them, and nothing would show it. A nil node is
+// for tests that only exercise the proxy.
+func checkSeams(b *node.Bee) error {
+	if b == nil {
+		return nil
+	}
+	var missing []string
+	for _, s := range []struct {
+		name string
+		nil  bool
+	}{
+		{"RPCService", b.RPCService == nil},
+		{"Stamping", b.Stamping == nil},
+		{"Uploads", b.Uploads == nil},
+		{"Stewardship", b.Stewardship == nil},
+		{"AccessControl", b.AccessControl == nil},
+	} {
+		if s.nil {
+			missing = append(missing, s.name)
+		}
+	}
+	if len(missing) > 0 {
+		return fmt.Errorf("envelope api: the node has no %s: bee is too old or misbuilt for this envelope", strings.Join(missing, ", "))
+	}
+	return nil
 }
 
 // newErrorLog returns a standard library logger that sends each line to the
