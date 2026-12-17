@@ -5,7 +5,7 @@ go 1.27.4
 require (
 	github.com/ethereum/go-ethereum v1.17.3
 	github.com/ethersphere/bee/v2 v2.0.0
-	github.com/ethersphere/go-storage-incentives-abi v0.9.5-rc1
+	github.com/ethersphere/go-storage-incentives-abi v0.9.5
 	github.com/ethersphere/langos v1.0.0
 	github.com/gorilla/handlers v1.4.2
 	github.com/spf13/cobra v1.8.1
@@ -39,7 +39,7 @@ require (
 	github.com/decred/dcrd/dcrec/secp256k1/v4 v4.4.1 // indirect
 	github.com/dunglas/httpsfv v1.1.2 // indirect
 	github.com/ethereum/c-kzg-4844/v2 v2.1.6 // indirect
-	github.com/ethersphere/batch-archive v0.1.3 // indirect
+	github.com/ethersphere/batch-archive v0.1.4 // indirect
 	github.com/ethersphere/go-price-oracle-abi v0.6.9 // indirect
 	github.com/ethersphere/go-sw3-abi v0.6.9 // indirect
 	github.com/felixge/fgprof v0.9.5 // indirect

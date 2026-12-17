@@ -98,7 +98,7 @@ func (api *Api) stewardshipGetHandler(w http.ResponseWriter, r *http.Request, re
 // failed re-upload too, as after a failed POST /bytes, where bee saves them
 // only after one that went through.
 func (api *Api) stewardshipPutHandler(w http.ResponseWriter, r *http.Request, req stewardshipRequest) {
-	stamper, save, err := newStamper(api.stamping, req.batchID)
+	stamper, save, err := api.newStamper(req.batchID)
 	if err != nil {
 		if status, msg, ok := stamperError(err); ok {
 			jsonhttp.Respond(w, status, msg)

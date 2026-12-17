@@ -113,21 +113,19 @@ func (api *Api) storeChunk(w http.ResponseWriter, r *http.Request, up chunkUploa
 		}
 		return
 	}
-	// save marks the issuer dirty, so its counters are persisted. Bee calls
-	// it when the upload session ends, whether or not it went through.
-	defer func() { _ = save() }()
-
-	session, err := api.uploads.Upload(r.Context(), up.pin, tag)
+	// The upload ends before the answer, whatever it is, and saves the
+	// issuer's counters, as bee's upload session does.
+	upload, err := api.newUpload(r.Context(), stamper, save, true, up.pin, tag)
 	if err != nil {
 		api.log().Debug("get putter failed", "chunk_address", up.addr, "error", err)
 		api.log().Error(nil, "get putter failed")
 		jsonhttp.BadRequest(w, route.putterMsg)
 		return
 	}
-	putter := &storePutter{session: session, stamper: stamper}
+	defer upload.abort()
 
-	if err := putter.Put(r.Context(), swarm.NewChunk(up.addr, up.data)); err != nil {
-		putter.cleanup()
+	if err := upload.Put(r.Context(), swarm.NewChunk(up.addr, up.data)); err != nil {
+		upload.abort()
 		status, msg := route.putError(err)
 		api.log().Debug(route.name+" write failed", "chunk_address", up.addr, "error", err)
 		api.log().Error(nil, route.name+" write failed")
@@ -139,8 +137,7 @@ func (api *Api) storeChunk(w http.ResponseWriter, r *http.Request, up chunkUploa
 	if route.soc {
 		ref = up.addr
 	}
-	if err := putter.done(ref); err != nil {
-		putter.cleanup()
+	if _, err := upload.commit(ref); err != nil {
 		api.log().Debug("done split failed", "chunk_address", up.addr, "error", err)
 		api.log().Error(nil, "done split failed")
 		if errors.Is(err, pusher.ErrCouldNotSync) {
@@ -165,7 +162,7 @@ func (api *Api) storeChunk(w http.ResponseWriter, r *http.Request, up chunkUploa
 // which must be in the node's batch store.
 func (api *Api) chunkStamper(up chunkUpload) (postage.Stamper, func() error, error) {
 	if up.batchID != nil {
-		return newStamper(api.stamping, up.batchID)
+		return api.newStamper(up.batchID)
 	}
 	stamp := new(postage.Stamp)
 	if err := stamp.UnmarshalBinary(up.stamp); err != nil {

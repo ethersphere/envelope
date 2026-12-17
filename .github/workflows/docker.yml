@@ -9,6 +9,7 @@ on:
     paths:
       - Dockerfile
       - .dockerignore
+      - BEE_COMMIT
       - go.mod
       - go.sum
       - .github/workflows/docker.yml
@@ -16,6 +17,7 @@ on:
     paths:
       - Dockerfile
       - .dockerignore
+      - BEE_COMMIT
       - go.mod
       - go.sum
       - .github/workflows/docker.yml
@@ -35,8 +37,9 @@ jobs:
       - name: Checkout envelope
         uses: actions/checkout@v7
       - name: Build image
-        run: docker build --build-arg BEE_REF=cli-embedding-poc -t envelope:ci .
+        run: docker build -t envelope:ci .
       - name: Smoke test
         run: |
           docker run --rm envelope:ci envelope-info
-          docker run --rm envelope:ci printconfig 2>&1 | grep -x 'envelope-api-addr: :1733'
+          docker run --rm envelope:ci printconfig 2>&1 | grep -x 'envelope-api-addr: 127.0.0.1:1733'
+          docker run --rm -e BEE_ENVELOPE_API_ADDR=:1733 envelope:ci printconfig 2>&1 | grep -x 'envelope-api-addr: :1733'

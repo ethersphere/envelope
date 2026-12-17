@@ -161,9 +161,10 @@ func (api *Api) newRouter() http.Handler {
 	}))
 
 	// Data read: GET and HEAD /bytes/{address} for a hex reference are joined
-	// in-process with bee's joiner over the node's RPC service (bytes.go).
-	// Bee gets the rest: ENS names and CIDs, malformed or empty references,
-	// ACT, and download headers it would refuse.
+	// in-process with bee's joiner over the node's RPC service (bytes.go);
+	// an ACT reference is decrypted first with the node's access control
+	// (act.go). Bee gets the rest: ENS names and CIDs, malformed or empty
+	// references, and download headers it would refuse.
 	handleAPI("GET /bytes/{address}", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		req, ok := api.inProcessBytesGet(r)
 		if !ok {
@@ -178,11 +179,12 @@ func (api *Api) newRouter() http.Handler {
 	// Website and collection read: GET and HEAD /bzz/{address}/{path} for a
 	// hex reference read the manifest, follow a feed manifest, look the path
 	// up and join the entry in-process, over the node's RPC service (bzz.go).
-	// Bee gets the rest, as for /bytes. /bzz/{address} without a trailing
+	// Bee gets the rest, as for /bytes, and ACT downloads, which the
+	// envelope doesn't do on /bzz yet. /bzz/{address} without a trailing
 	// slash is bee's permanent redirect to the URL with one.
 	handleAPI("GET /bzz/{address}", own(bzzRedirectHandler))
 	handleAPI("GET /bzz/{address}/{path...}", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		req, ok := api.inProcessDownload(r)
+		req, ok := api.inProcessBzzGet(r)
 		if !ok {
 			proxy.ServeHTTP(w, r)
 			return
@@ -217,8 +219,9 @@ func (api *Api) newRouter() http.Handler {
 	// and stamped with the node's stamping state (bytes_post.go). A direct
 	// upload is pushed in-process; a deferred one (the default when
 	// Swarm-Deferred-Upload is absent) or a pinned one is put in the node's
-	// upload store under a tag, for its pusher. Bee gets ACT uploads and
-	// headers it would refuse.
+	// upload store under a tag, for its pusher. An ACT upload's reference is
+	// encrypted with the node's access control (act.go). Bee gets headers it
+	// would refuse.
 	handleAPI("POST /bytes", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		req, ok := api.inProcessBytesPost(r)
 		if !ok {
@@ -326,6 +329,37 @@ func (api *Api) newRouter() http.Handler {
 	handleAPI("GET /tags/{id}", tag)
 	handleAPI("DELETE /tags/{id}", tag)
 	handleAPI("PATCH /tags/{id}", tag)
+
+	// Grantee lists: POST /grantee and PATCH /grantee/{address} with a
+	// batch ID create and update the node's ACT grantee list with the node's
+	// access control, stamping the chunks with the node's stamping state and
+	// pushing or storing them as POST /bytes does; GET /grantee/{address}
+	// lists the grantees (grantee.go). Bee gets bodiless writes, headers it
+	// would refuse and Swarm-Cache: false.
+	grantee := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			req, ok := api.inProcessGranteeGet(r)
+			if !ok {
+				proxy.ServeHTTP(w, r)
+				return
+			}
+			handlers.CompressHandler(own(func(w http.ResponseWriter, r *http.Request) {
+				api.granteeGetHandler(w, r, req)
+			})).ServeHTTP(w, r)
+			return
+		}
+		req, ok := api.inProcessGranteeWrite(r)
+		if !ok {
+			proxy.ServeHTTP(w, r)
+			return
+		}
+		handlers.CompressHandler(own(func(w http.ResponseWriter, r *http.Request) {
+			api.granteeWriteHandler(w, r, req)
+		})).ServeHTTP(w, r)
+	})
+	handleAPI("POST /grantee", grantee)
+	handleAPI("GET /grantee/{address}", grantee)
+	handleAPI("PATCH /grantee/{address}", grantee)
 
 	// Stamp signing: POST /envelope/{address} with a batch ID signs a stamp
 	// for the address with the node's stamping state (stamp_sign.go), as bee
@@ -598,7 +632,7 @@ func (api *Api) chunkPostHandler(w http.ResponseWriter, r *http.Request, up chun
 		return
 	}
 	if up.batchID != nil {
-		stamp, err := stampChunk(api.stamping, up.batchID, up.addr, up.data)
+		stamp, err := api.stampChunk(up.batchID, up.addr, up.data)
 		if err != nil {
 			status, msg := stampError(err)
 			api.log().Debug("chunk stamping failed", "chunk_address", up.addr, "batch_id", hex.EncodeToString(up.batchID), "error", err)
@@ -650,8 +684,7 @@ func chunkAddress(data []byte) (swarm.Address, error) {
 // chunkUploadError maps a Put error to the status and message bee's
 // POST /chunks gives for the same failure.
 func chunkUploadError(err error) (int, string) {
-	var chErr *node.ChunkError
-	if !errors.As(err, &chErr) || chErr.Code != node.ChunkErrorInvalid {
+	if !putRejected(err) {
 		// The push failed: bee reports it when the upload session ends.
 		if errors.Is(err, pusher.ErrCouldNotSync) {
 			return http.StatusInternalServerError, msgCouldNotSync

@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
+	"sync"
 
 	beeapi "github.com/ethersphere/bee/v2/pkg/api"
 	"github.com/ethersphere/bee/v2/pkg/file/pipeline/builder"
@@ -38,6 +39,13 @@ type splitUpload struct {
 	stored bool
 	pin    bool
 	tag    uint64 // Swarm-Tag; 0 creates a new tag (stored uploads only)
+	// act encrypts the reference for the node's key with the node's access
+	// control, under the history at history (a new one if zero). An ACT
+	// upload is always encrypted: encryptForced is set when the request
+	// didn't ask for encryption, as bee forces it then.
+	act           bool
+	history       swarm.Address
+	encryptForced bool
 }
 
 // inProcessBytesPost reports whether a POST /bytes request is one the
@@ -49,12 +57,14 @@ func (api *Api) inProcessBytesPost(r *http.Request) (splitUpload, bool) {
 
 // inProcessSplitUpload parses the upload headers bee's POST /bytes and
 // POST /bzz both read, and reports whether the envelope can upload the
-// request itself: a node and stamping state to upload with, a batch ID, no
-// ACT, and every one of these headers parsing as bee parses it. A direct
-// upload (Swarm-Deferred-Upload: false, no pin) needs the node's RPC
-// service; a deferred upload (bee's default when the header is absent) or a
-// pinned one needs the node's upload store. Bee gets everything else: ACT
-// uploads and headers bee would refuse, so it gives its own answer to them.
+// request itself: a node and stamping state to upload with, a batch ID, and
+// every one of these headers parsing as bee parses it. A direct upload
+// (Swarm-Deferred-Upload: false, no pin) needs the node's RPC service; a
+// deferred upload (bee's default when the header is absent) or a pinned one
+// needs the node's upload store; an ACT upload (Swarm-Act) needs the node's
+// access control and RPC service too, and sets req.act, which the caller
+// must serve or send to bee. Bee gets everything else: headers bee would
+// refuse, so it gives its own answer to them.
 func (api *Api) inProcessSplitUpload(r *http.Request) (splitUpload, bool) {
 	if api.stamping == nil {
 		return splitUpload{}, false
@@ -77,9 +87,11 @@ func (api *Api) inProcessSplitUpload(r *http.Request) (splitUpload, bool) {
 	if !ok {
 		return splitUpload{}, false
 	}
-	if act, _, ok := headerBool(r, beeapi.SwarmActHeader); !ok || act {
+	act, _, ok := headerBool(r, beeapi.SwarmActHeader)
+	if !ok || act && (api.access == nil || api.chunks == nil) {
 		return splitUpload{}, false
 	}
+	req.act = act
 	req.pin = pin
 	req.stored = deferred || !present || pin
 	if req.stored && api.uploads == nil || !req.stored && api.chunks == nil {
@@ -89,7 +101,8 @@ func (api *Api) inProcessSplitUpload(r *http.Request) (splitUpload, bool) {
 	if !ok {
 		return splitUpload{}, false
 	}
-	req.encrypt = encrypt
+	req.encrypt = encrypt || act
+	req.encryptForced = act && !encrypt
 	// Bee parses the tag for every upload but uses it only for a stored one.
 	// It also parses the ACT history address, which it uses only with ACT.
 	tag, _, ok := headerUint(r, beeapi.SwarmTagHeader)
@@ -100,9 +113,11 @@ func (api *Api) inProcessSplitUpload(r *http.Request) (splitUpload, bool) {
 		req.tag = tag
 	}
 	if _, present := r.Header[beeapi.SwarmActHistoryAddressHeader]; present {
-		if _, err := swarm.ParseHexAddress(r.Header.Get(beeapi.SwarmActHistoryAddressHeader)); err != nil {
+		history, err := swarm.ParseHexAddress(r.Header.Get(beeapi.SwarmActHistoryAddressHeader))
+		if err != nil {
 			return splitUpload{}, false
 		}
+		req.history = history
 	}
 	if _, present := r.Header[beeapi.SwarmRedundancyLevelHeader]; present {
 		n, err := strconv.ParseUint(r.Header.Get(beeapi.SwarmRedundancyLevelHeader), 10, 8)
@@ -130,23 +145,72 @@ func (api *Api) inProcessSplitUpload(r *http.Request) (splitUpload, bool) {
 // upload gets 422, the answer bee gives for such a batch before the upload,
 // where bee reports a failed sync or, if the batch is gone when its pusher
 // looks, nothing at all.
+//
+// An ACT upload encrypts the reference as bee's actEncryptionHandler does,
+// once the body is split: the response carries the encrypted reference and
+// the history address in Swarm-Act-History-Address. The history and access
+// control trie chunks are stamped and stored or pushed with the upload's
+// own. If the encryption fails, the upload's stored chunks are dropped,
+// where bee leaves its upload session open.
 func (api *Api) bytesPostHandler(w http.ResponseWriter, r *http.Request, req splitUpload) {
-	up, ok := api.openSplitUpload(w, r, req, "get putter failed")
-	if !ok {
+	if req.encryptForced {
+		w.Header().Set(beeapi.SwarmEncryptionForcedHeader, "true")
+	}
+	var tag uint64
+	if req.stored {
+		var err error
+		if tag, err = api.uploadTag(req.tag); err != nil {
+			api.log().Debug("get or create tag failed", "tag", req.tag, "error", err)
+			api.log().Error(nil, "get or create tag failed")
+			if errors.Is(err, storage.ErrNotFound) {
+				jsonhttp.NotFound(w, "tag not found")
+			} else {
+				jsonhttp.InternalServerError(w, "cannot get or create tag")
+			}
+			return
+		}
+	}
+
+	stamper, save, err := api.newStamper(req.batchID)
+	if err != nil {
+		api.log().Debug("get putter failed", "batch_id", hex.EncodeToString(req.batchID), "error", err)
+		api.log().Error(nil, "get putter failed")
+		if status, msg, ok := stamperError(err); ok {
+			jsonhttp.Respond(w, status, msg)
+		} else {
+			jsonhttp.BadRequest(w, nil)
+		}
 		return
 	}
-	reference, err := builder.FeedPipeline(r.Context(), builder.NewPipelineBuilder(r.Context(), up.putter, req.encrypt, req.rLevel), r.Body)
-	// The upload ends before the answer, whatever it is: every push is over,
-	// or the stored chunks are committed (or dropped after a failed split),
-	// and the issuer's counters are saved, as bee does when its upload
-	// session ends.
-	var pushErr error
+
+	upload, err := api.newUpload(r.Context(), stamper, save, req.stored, req.pin, tag)
 	if err != nil {
-		up.putter.cleanup()
-	} else {
-		pushErr = up.putter.done(reference)
+		api.log().Debug("get putter failed", "tag", tag, "error", err)
+		api.log().Error(nil, "get putter failed")
+		jsonhttp.BadRequest(w, nil)
+		return
 	}
-	_ = up.save()
+	defer upload.abort()
+	reference, err := builder.FeedPipeline(r.Context(), builder.NewPipelineBuilder(r.Context(), upload, req.encrypt, req.rLevel), r.Body)
+	// The upload ends before the answer, whatever it is: every push is over,
+	// or the stored chunks are committed (or dropped on any failure, a
+	// failed commit included, so neither the pusher nor a half pin is left
+	// with them), and the issuer's counters are saved, as bee does when its
+	// upload session ends.
+	var (
+		pushErr            error
+		actErr             error
+		encryptedReference = reference
+		historyReference   swarm.Address
+	)
+	if err == nil && req.act {
+		encryptedReference, historyReference, actErr = api.actEncrypt(r.Context(), upload, reference, req.history, req.rLevel)
+	}
+	if err == nil && actErr == nil {
+		_, pushErr = upload.commit(reference)
+	} else {
+		upload.abort()
+	}
 	if err != nil {
 		api.log().Debug("split write all failed", "error", err)
 		api.log().Error(nil, "split write all failed")
@@ -157,6 +221,13 @@ func (api *Api) bytesPostHandler(w http.ResponseWriter, r *http.Request, req spl
 		}
 		return
 	}
+	if actErr != nil {
+		api.log().Debug("access control upload failed", "error", actErr)
+		api.log().Error(nil, "access control upload failed")
+		status, msg := actUploadError(actErr)
+		jsonhttp.Respond(w, status, msg)
+		return
+	}
 	if pushErr != nil {
 		api.log().Debug("done split failed", "reference", reference, "error", pushErr)
 		api.log().Error(nil, "done split failed")
@@ -164,15 +235,22 @@ func (api *Api) bytesPostHandler(w http.ResponseWriter, r *http.Request, req spl
 		jsonhttp.Respond(w, status, msg)
 		return
 	}
-	api.log().Debug("bytes uploaded", "reference", reference, "tag", up.tag, "pin", req.pin)
+	api.log().Debug("bytes uploaded", "reference", encryptedReference, "tag", tag, "pin", req.pin)
 
 	if up.tag != 0 {
 		w.Header().Set(beeapi.SwarmTagHeader, strconv.FormatUint(up.tag, 10))
 	}
 	w.Header().Set(beeapi.AccessControlExposeHeaders, beeapi.SwarmTagHeader)
+	if req.act {
+		w.Header().Set(beeapi.SwarmActHistoryAddressHeader, historyReference.String())
+		w.Header().Add(beeapi.AccessControlExposeHeaders, beeapi.SwarmActHistoryAddressHeader)
+		if req.encryptForced {
+			w.Header().Add(beeapi.AccessControlExposeHeaders, beeapi.SwarmEncryptionForcedHeader)
+		}
+	}
 	jsonhttp.Created(w, struct {
 		Reference swarm.Address `json:"reference"`
-	}{Reference: reference})
+	}{Reference: encryptedReference})
 }
 
 // openUpload is a split upload ready for its body: the putter its chunks
@@ -234,9 +312,7 @@ func (api *Api) openSplitUpload(w http.ResponseWriter, r *http.Request, req spli
 // bytesPushError maps the first failed push of a POST /bytes upload to the
 // status and message bee's POST /bytes gives when its upload session ends.
 func bytesPushError(err error) (int, string) {
-	var chErr *node.ChunkError
-	if errors.As(err, &chErr) && chErr.Code == node.ChunkErrorInvalid &&
-		(errors.Is(err, postage.ErrNotUsable) || errors.Is(err, storage.ErrNotFound)) {
+	if putRejected(err) && (errors.Is(err, postage.ErrNotUsable) || errors.Is(err, storage.ErrNotFound)) {
 		return http.StatusUnprocessableEntity, msgBatchNotUsable
 	}
 	if errors.Is(err, pusher.ErrCouldNotSync) {
@@ -308,30 +384,61 @@ func (p *storePutter) cleanup() { _ = p.session.Cleanup() }
 // stamps each chunk as it comes, so a full bucket fails the split as in bee,
 // and pushes it through the node's RPC service in the background, as bee's
 // direct upload session does. The first failed push stops the others.
+//
+// A chunk that comes again in the same upload, as repeated content makes, is
+// pushed only once. Each stamp of it has the same index and a later
+// timestamp, and a storer refuses a stamp older than the one it holds, so
+// pushing every copy could send an older stamp after a newer one.
 type pushPutter struct {
 	ctx     context.Context
 	eg      *errgroup.Group
 	chunks  node.RPCService
 	stamper postage.Stamper
+
+	mu   sync.Mutex
+	seen map[string]struct{}
 }
 
 func newPushPutter(ctx context.Context, chunks node.RPCService, stamper postage.Stamper) *pushPutter {
 	eg, ctx := errgroup.WithContext(ctx)
 	eg.SetLimit(pusher.ConcurrentPushes)
-	return &pushPutter{ctx: ctx, eg: eg, chunks: chunks, stamper: stamper}
+	return &pushPutter{ctx: ctx, eg: eg, chunks: chunks, stamper: stamper, seen: make(map[string]struct{})}
 }
 
 func (p *pushPutter) Put(_ context.Context, ch swarm.Chunk) error {
+	if !p.first(ch.Address()) {
+		return nil
+	}
 	st, err := stamp(p.stamper, ch)
 	if err != nil {
 		return err
 	}
-	return p.push(ch, st)
+	return p.start(ch, st)
+}
+
+// first reports whether addr comes for the first time in this upload, and
+// records it.
+func (p *pushPutter) first(addr swarm.Address) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if _, ok := p.seen[addr.ByteString()]; ok {
+		return false
+	}
+	p.seen[addr.ByteString()] = struct{}{}
+	return true
 }
 
 // push pushes ch with st in the background, as Put does once it has stamped
-// the chunk.
+// the chunk, unless ch was pushed before in this upload.
 func (p *pushPutter) push(ch swarm.Chunk, st *postage.Stamp) error {
+	if !p.first(ch.Address()) {
+		return nil
+	}
+	return p.start(ch, st)
+}
+
+// start pushes ch with st in the background.
+func (p *pushPutter) start(ch swarm.Chunk, st *postage.Stamp) error {
 	b, err := st.MarshalBinary()
 	if err != nil {
 		return fmt.Errorf("marshal stamp: %w", err)

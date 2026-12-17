@@ -33,16 +33,6 @@ const (
 	maxLookaheadBufferSize       = 4 * 1024 * 1024
 )
 
-// proxiedBytesHeaders are request headers that make bee decrypt an ACT
-// reference before it joins the data. The envelope doesn't do ACT yet, so a
-// request carrying any of them goes to bee.
-var proxiedBytesHeaders = []string{
-	beeapi.SwarmActHeader,
-	beeapi.SwarmActTimestampHeader,
-	beeapi.SwarmActPublisherHeader,
-	beeapi.SwarmActHistoryAddressHeader,
-}
-
 // download is a GET or HEAD request for data the envelope joins itself
 // (/bytes and /bzz), with its download headers parsed as bee parses them.
 type download struct {
@@ -52,20 +42,41 @@ type download struct {
 	fallback  *bool
 	timeout   *string
 	lookahead *int
+	// act is set for an ACT download (GET /bytes only): address is the
+	// encrypted reference, which act decrypts.
+	act *actDownload
 }
 
 // inProcessBytesGet reports whether a GET or HEAD /bytes/{address} request is
-// one the envelope serves itself, and returns it (inProcessDownload).
+// one the envelope serves itself, and returns it (inProcessDownload). An ACT
+// download needs the node's access control.
 func (api *Api) inProcessBytesGet(r *http.Request) (download, bool) {
-	return api.inProcessDownload(r)
+	req, ok := api.inProcessDownload(r)
+	if !ok || req.act != nil && api.access == nil {
+		return download{}, false
+	}
+	return req, true
+}
+
+// inProcessBzzGet reports whether a GET or HEAD /bzz/{address}/{path} request
+// is one the envelope serves itself, and returns it (inProcessDownload). ACT
+// downloads go to bee: the envelope doesn't do ACT on /bzz yet.
+func (api *Api) inProcessBzzGet(r *http.Request) (download, bool) {
+	req, ok := api.inProcessDownload(r)
+	if !ok || req.act != nil {
+		return download{}, false
+	}
+	return req, true
 }
 
 // inProcessDownload reports whether a GET or HEAD request for the data at
 // {address} is one the envelope serves itself, and returns it: a node to read
-// from, a hex reference of 32 or 64 bytes that isn't empty, no ACT headers,
-// and download headers that all parse. Bee gets everything else: ENS names
-// and CIDs, malformed or empty references, ACT, and headers bee would refuse,
-// so it gives its own answer to them.
+// from, a hex reference of 32 or 64 bytes that isn't empty, and download
+// headers that all parse. With ACT headers (a publisher and a history
+// address) the reference is an encrypted one, of any length, which bee
+// checks only once it is decrypted; req.act is set. Bee gets everything
+// else: ENS names and CIDs, malformed or empty references, and headers bee
+// would refuse, so it gives its own answer to them.
 func (api *Api) inProcessDownload(r *http.Request) (download, bool) {
 	if api.chunks == nil {
 		return download{}, false
@@ -77,20 +88,20 @@ func (api *Api) inProcessDownload(r *http.Request) (download, bool) {
 	if err != nil {
 		return download{}, false
 	}
-	if n := len(address.Bytes()); n != swarm.HashSize && n != 2*swarm.HashSize {
+	act, ok := parseACTDownload(r)
+	if !ok {
 		return download{}, false
 	}
-	if swarm.NewAddress(address.Bytes()[:swarm.HashSize]).IsEmpty() {
-		return download{}, false
-	}
-	for _, h := range proxiedBytesHeaders {
-		if _, ok := r.Header[h]; ok {
+	if act == nil {
+		if n := len(address.Bytes()); n != swarm.HashSize && n != 2*swarm.HashSize {
+			return download{}, false
+		}
+		if swarm.NewAddress(address.Bytes()[:swarm.HashSize]).IsEmpty() {
 			return download{}, false
 		}
 	}
 
-	req := download{address: address, rLevel: redundancy.DefaultDownloadLevel}
-	ok := true
+	req := download{address: address, rLevel: redundancy.DefaultDownloadLevel, act: act}
 	header := func(name string) (string, bool) {
 		if _, present := r.Header[name]; !present {
 			return "", false
@@ -145,8 +156,27 @@ func (api *Api) inProcessDownload(r *http.Request) (download, bool) {
 // One difference: chunks recovered from erasure-coded parity are not put in
 // the node's cache, as the RPC service has no way to cache a chunk yet
 // (CacheChunk, step 2a of the Bee Diet migration). The response is the same.
+//
+// An ACT download decrypts the reference first, as bee's
+// actDecryptionHandler does, and joins the data at the decrypted one, which
+// is also the ETag, as in bee.
 func (api *Api) bytesGetHandler(w http.ResponseWriter, r *http.Request, req download) {
-	api.serveJoined(w, r, req, req.address, http.Header{beeapi.ContentTypeHeader: {"application/octet-stream"}}, true)
+	reference := req.address
+	if req.act != nil {
+		var ok bool
+		if reference, ok = api.actDecrypt(w, r, req); !ok {
+			return
+		}
+		if isEmptyReference(reference) {
+			if r.Method == http.MethodHead {
+				w.WriteHeader(http.StatusBadRequest)
+			} else {
+				jsonhttp.BadRequest(w, msgEmptyAddress)
+			}
+			return
+		}
+	}
+	api.serveJoined(w, r, req, reference, http.Header{beeapi.ContentTypeHeader: {"application/octet-stream"}}, true)
 }
 
 // serveJoined mirrors bee's downloadHandler: it joins the data at reference

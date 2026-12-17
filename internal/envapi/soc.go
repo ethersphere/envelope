@@ -13,7 +13,6 @@ import (
 	"github.com/ethersphere/bee/v2/pkg/cac"
 	"github.com/ethersphere/bee/v2/pkg/crypto"
 	"github.com/ethersphere/bee/v2/pkg/jsonhttp"
-	"github.com/ethersphere/bee/v2/pkg/node"
 	"github.com/ethersphere/bee/v2/pkg/postage"
 	"github.com/ethersphere/bee/v2/pkg/pusher"
 	"github.com/ethersphere/bee/v2/pkg/soc"
@@ -108,7 +107,7 @@ func (api *Api) socPostHandler(w http.ResponseWriter, r *http.Request, up chunkU
 		return
 	}
 	if up.batchID != nil {
-		stamp, err := stampChunk(api.stamping, up.batchID, up.addr, up.data)
+		stamp, err := api.stampChunk(up.batchID, up.addr, up.data)
 		if err != nil {
 			status, msg := socStampError(err)
 			api.log().Debug("soc stamping failed", "chunk_address", up.addr, "batch_id", hex.EncodeToString(up.batchID), "error", err)
@@ -153,8 +152,7 @@ func socStampError(err error) (int, any) {
 // socUploadError maps a Put error to the status and message bee's
 // POST /soc gives for the same failure.
 func socUploadError(err error) (int, string) {
-	var chErr *node.ChunkError
-	if !errors.As(err, &chErr) || chErr.Code != node.ChunkErrorInvalid {
+	if !putRejected(err) {
 		// The push failed: bee reports it when the upload session ends.
 		if errors.Is(err, pusher.ErrCouldNotSync) {
 			return http.StatusInternalServerError, msgCouldNotSync

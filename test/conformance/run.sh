@@ -214,3 +214,35 @@ fi
 
 echo "running the conformance suite against $target ($url)"
 BEE_API_URL=$url BEE_CORS_ALLOWED_ORIGIN=$cors_origin make test-conformance
+
+# The suite passes whether the envelope serves a route or forwards it to bee,
+# so check that the routes it serves in-process were served there. The
+# envelope logs only the requests it serves itself ("envelope api access");
+# forwarded ones are in bee's log only. Each route below must be in the
+# envelope's log at least once. Some requests to them are still forwarded
+# (variants the envelope leaves to bee), so bee's log is not checked. Only
+# with GETH: without a batch the tests that reach most of these routes skip.
+if [ "$target" = envelope ] && [ -n "$geth" ]; then
+	missing=0
+	for route in \
+		"GET /bytes/" "HEAD /bytes/" "POST /bytes" \
+		"GET /bzz/" \
+		"GET /chunks/" "POST /chunks" \
+		"POST /soc/" \
+		"GET /stamps" "PATCH /stamps/" "POST /stamps/" "GET /batches" \
+		"POST /envelope/" \
+		"GET /tags" "POST /tags" "PATCH /tags/" "DELETE /tags/" \
+		"GET /stewardship/" "PUT /stewardship/"; do
+		method=${route%% *}
+		path=${route#* }
+		if ! grep -aqE "\"msg\"=\"envelope api access\".*\"method\"=\"$method\" \"host\"=\"[^\"]*\" \"uri\"=\"(/v1)?$path" "$log"; then
+			echo "not served by the envelope: $route" >&2
+			missing=1
+		fi
+	done
+	if [ "$missing" -ne 0 ]; then
+		echo "the envelope forwarded routes it should serve in-process (node log: $log)" >&2
+		exit 1
+	fi
+	echo "the envelope served its in-process routes itself"
+fi

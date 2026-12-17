@@ -55,7 +55,7 @@ func (api *Api) inProcessStampSign(r *http.Request) (stampSignRequest, bool) {
 
 func (api *Api) stampSignHandler(w http.ResponseWriter, _ *http.Request, req stampSignRequest) {
 	st := api.stamping
-	stamper, save, err := newStamper(st, req.batchID)
+	stamper, save, err := api.newStamper(req.batchID)
 	if err != nil {
 		api.log().Debug("sign stamp: get stamper failed", "batch_id", hex.EncodeToString(req.batchID), "error", err)
 		api.log().Error(err, "sign stamp: get stamper failed")
