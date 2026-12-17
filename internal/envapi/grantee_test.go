@@ -300,6 +300,9 @@ func TestGranteeRouting(t *testing.T) {
 		{name: "list with a bad level", method: http.MethodGet, path: "/grantee/" + ref, header: map[string]string{"Swarm-Redundancy-Level": "x"}},
 		{name: "list of a name", method: http.MethodGet, path: "/grantee/swarm.eth"},
 		{name: "other method", method: http.MethodDelete, path: "/grantee/" + ref},
+		// The mux sends HEAD to the GET pattern; with a body and a batch it
+		// must not be taken for a create.
+		{name: "head with a body", method: http.MethodHead, path: "/grantee/" + ref, header: direct()},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

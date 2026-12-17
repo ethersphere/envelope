@@ -64,6 +64,12 @@ func (api *Api) inProcessGranteeWrite(r *http.Request) (granteeWrite, bool) {
 	if api.access == nil || api.stamping == nil || api.chunks == nil {
 		return granteeWrite{}, false
 	}
+	// Only bee's two writes: the mux also sends HEAD to the GET pattern.
+	switch r.Method {
+	case http.MethodPost, http.MethodPatch:
+	default:
+		return granteeWrite{}, false
+	}
 	// Bee refuses a request without a body before it reads anything else.
 	if r.Body == nil || r.Body == http.NoBody {
 		return granteeWrite{}, false
