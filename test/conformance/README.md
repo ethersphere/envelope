@@ -64,7 +64,7 @@ It reads the spec from `../bee/openapi/Swarm.yaml` by default (`-spec` to change
   - `target(t)` gives the base URL;
   - `do(t, base, request{...})` sends a request;
   - `wantHeader` checks a header.
-- **Write expectations from what bee does,** not from what the envelope does today. Run the test against bee first: it must pass there.
+- **Write expectations from what bee does,** not from what the envelope does today. Run the test against bee first: it must pass there. The envelope's deliberate differences from bee are listed in [docs/differences.md](../../docs/differences.md); a test for one of them can't pass on both ports, so it belongs in the unit tests.
 - **Keep tests independent of node state.** Use addresses nobody stores, error paths, or data the test uploads itself (with `upload`, only in tests that call `batch(t)`).
 
 ## Current tests
