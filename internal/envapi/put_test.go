@@ -141,6 +141,7 @@ func TestStartWaitsForPeers(t *testing.T) {
 		RPCService:    chunks,
 		Stamping:      &node.Stamping{},
 		Uploads:       newUploadStore(t),
+		Pinning:       &testPins{},
 		Stewardship:   &fakeStewardship{},
 		AccessControl: &node.AccessControl{},
 	}, cfg)

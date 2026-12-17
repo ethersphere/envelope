@@ -267,6 +267,7 @@ func TestStopEndsLongUploads(t *testing.T) {
 		RPCService:    chunks,
 		Stamping:      e.stamping,
 		Uploads:       newUploadStore(t),
+		Pinning:       &testPins{},
 		Stewardship:   &fakeStewardship{},
 		AccessControl: &node.AccessControl{},
 	}
@@ -406,6 +407,7 @@ func TestStartNeedsSeams(t *testing.T) {
 			RPCService:    &fakeChunks{},
 			Stamping:      &node.Stamping{},
 			Uploads:       newUploadStore(t),
+			Pinning:       &testPins{},
 			Stewardship:   &fakeStewardship{},
 			AccessControl: &node.AccessControl{},
 		}
@@ -417,6 +419,7 @@ func TestStartNeedsSeams(t *testing.T) {
 		{"RPCService", func(b *node.Bee) { b.RPCService = nil }},
 		{"Stamping", func(b *node.Bee) { b.Stamping = nil }},
 		{"Uploads", func(b *node.Bee) { b.Uploads = nil }},
+		{"Pinning", func(b *node.Bee) { b.Pinning = nil }},
 		{"Stewardship", func(b *node.Bee) { b.Stewardship = nil }},
 		{"AccessControl", func(b *node.Bee) { b.AccessControl = nil }},
 	} {

@@ -330,6 +330,45 @@ func (api *Api) newRouter() http.Handler {
 	handleAPI("DELETE /tags/{id}", tag)
 	handleAPI("PATCH /tags/{id}", tag)
 
+	// Pins: POST, GET and DELETE /pins/{reference}, GET /pins and GET
+	// /pins/check are served over the node's pin store (pins.go). Bee gets
+	// HEAD, references and redundancy levels it would refuse, and
+	// references of other lengths.
+	pin := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		req, ok := api.inProcessPin(r)
+		if !ok {
+			proxy.ServeHTTP(w, r)
+			return
+		}
+		handlers.CompressHandler(own(func(w http.ResponseWriter, r *http.Request) {
+			switch r.Method {
+			case http.MethodPost:
+				api.pinHandler(w, r, req)
+			case http.MethodDelete:
+				api.unpinHandler(w, r, req.ref)
+			default:
+				api.getPinHandler(w, r, req.ref)
+			}
+		})).ServeHTTP(w, r)
+	})
+	handleAPI("POST /pins/{reference}", pin)
+	handleAPI("GET /pins/{reference}", pin)
+	handleAPI("DELETE /pins/{reference}", pin)
+	pins := func(check bool, serve func(http.ResponseWriter, *http.Request, swarm.Address)) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			ref, ok := api.inProcessPins(r, check)
+			if !ok {
+				proxy.ServeHTTP(w, r)
+				return
+			}
+			handlers.CompressHandler(own(func(w http.ResponseWriter, r *http.Request) {
+				serve(w, r, ref)
+			})).ServeHTTP(w, r)
+		})
+	}
+	handleAPI("GET /pins", pins(false, func(w http.ResponseWriter, r *http.Request, _ swarm.Address) { api.listPinsHandler(w, r) }))
+	handleAPI("GET /pins/check", pins(true, api.pinCheckHandler))
+
 	// Grantee lists: POST /grantee and PATCH /grantee/{address} with a
 	// batch ID create and update the node's ACT grantee list with the node's
 	// access control, stamping the chunks with the node's stamping state and

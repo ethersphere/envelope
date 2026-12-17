@@ -60,6 +60,10 @@ type Api struct {
 	// uploads is the node's upload store and tags, for deferred and pinned
 	// uploads; nil when no node.
 	uploads node.Uploads
+	// pins is the node's pin store, for the pin API; nil when no node.
+	pins node.Pinning
+	// pinCheckAll is set while a GET /pins/check of every pin runs.
+	pinCheckAll atomic.Bool
 	// stewardship is the node's network retrievability check, for
 	// GET /stewardship; nil when no node.
 	stewardship node.Stewardship
@@ -187,6 +191,7 @@ func (s *Server) start(ctx context.Context, b *node.Bee, cfg *viper.Viper) (stri
 		api.chunks = waitForPeers{RPCService: b.RPCService, delay: delay}
 		api.stamping = b.Stamping
 		api.uploads = b.Uploads
+		api.pins = b.Pinning
 		api.stewardship = b.Stewardship
 		api.access = b.AccessControl
 		api.batches = newBatchWrites(b.Stamping)
@@ -240,6 +245,7 @@ func checkSeams(b *node.Bee) error {
 		{"RPCService", b.RPCService == nil},
 		{"Stamping", b.Stamping == nil},
 		{"Uploads", b.Uploads == nil},
+		{"Pinning", b.Pinning == nil},
 		{"Stewardship", b.Stewardship == nil},
 		{"AccessControl", b.AccessControl == nil},
 	} {
