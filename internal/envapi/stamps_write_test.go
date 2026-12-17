@@ -286,7 +286,7 @@ func TestBatchWritesUnavailable(t *testing.T) {
 		status  int
 		message string
 	}{
-		{"chain disabled", func(e *stampingEnv, _ *batchWrites) { e.stamping.ChainEnabled = false }, http.StatusForbidden, "Chain is disabled. This endpoint is unavailable."},
+		{"chain disabled", func(e *stampingEnv, _ *batchWrites) { e.stamping.Contract = nil }, http.StatusForbidden, "Chain is disabled. This endpoint is unavailable."},
 		{"another write running", func(_ *stampingEnv, b *batchWrites) { b.writes.TryAcquire(1) }, http.StatusTooManyRequests, "simultaneous on-chain operations not supported"},
 		{"syncing", func(e *stampingEnv, _ *batchWrites) {
 			e.stamping.SyncStatus = func() (bool, error) { return false, nil }
@@ -388,7 +388,9 @@ func TestBatchWritesFallBackToBee(t *testing.T) {
 		{"no node", func(*testing.T) *node.Stamping { return nil }},
 		{"no chain", func(t *testing.T) *node.Stamping {
 			t.Helper()
-			return newStampingEnv(t, usableBatch()).stamping
+			st := newStampingEnv(t, usableBatch()).stamping
+			st.Contract = nil
+			return st
 		}},
 		{"no contract client", func(t *testing.T) *node.Stamping {
 			t.Helper()

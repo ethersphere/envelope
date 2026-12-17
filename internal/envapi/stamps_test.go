@@ -217,7 +217,7 @@ func TestStampsUnavailable(t *testing.T) {
 		status  int
 		message string
 	}{
-		{"chain disabled", func(e *stampingEnv) { e.stamping.ChainEnabled = false }, http.StatusForbidden, "Chain is disabled. This endpoint is unavailable."},
+		{"chain disabled", func(e *stampingEnv) { e.stamping.Contract = nil }, http.StatusForbidden, "Chain is disabled. This endpoint is unavailable."},
 		{"syncing", func(e *stampingEnv) { e.stamping.SyncStatus = func() (bool, error) { return false, nil } }, http.StatusServiceUnavailable, "syncing in progress"},
 		{"sync failed", func(e *stampingEnv) {
 			e.stamping.SyncStatus = func() (bool, error) { return false, errors.New("rpc down") }

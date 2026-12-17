@@ -95,13 +95,14 @@ func newStampingEnv(t *testing.T, b testBatch) *stampingEnv {
 
 	return &stampingEnv{
 		stamping: &node.Stamping{
-			Issuers:      issuers,
-			Stamps:       store,
-			Batches:      batches,
-			Signer:       crypto.NewDefaultSigner(key),
-			ChainEnabled: true,
-			BlockTime:    5 * time.Second,
-			SyncStatus:   func() (bool, error) { return true, nil },
+			Issuers: issuers,
+			Stamps:  store,
+			Batches: batches,
+			Signer:  crypto.NewDefaultSigner(key),
+			// A node with a chain backend; no client: batch writes go to bee.
+			Contract:   &node.PostageContract{},
+			BlockTime:  5 * time.Second,
+			SyncStatus: func() (bool, error) { return true, nil },
 		},
 		owner:        owner,
 		batch:        b,

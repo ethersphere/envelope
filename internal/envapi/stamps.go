@@ -82,7 +82,8 @@ func (api *Api) stampsServedInProcess(r *http.Request) bool {
 // on: the node has a chain backend, and the postage sync has reached the tip.
 func (api *Api) postageAvailable(w http.ResponseWriter) bool {
 	st := api.stamping
-	if !st.ChainEnabled {
+	// The node has a postage contract client only with a chain backend.
+	if st.Contract == nil {
 		jsonhttp.Forbidden(w, "Chain is disabled. This endpoint is unavailable.")
 		return false
 	}

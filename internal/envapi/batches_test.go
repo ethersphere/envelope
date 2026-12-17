@@ -88,7 +88,9 @@ func TestBatchesInProcess(t *testing.T) {
 	}{{"chain", true, true}, {"no chain", false, true}, {"syncing", true, false}} {
 		t.Run(state.name, func(t *testing.T) {
 			st := *e.stamping
-			st.ChainEnabled = state.chainEnabled
+			if !state.chainEnabled {
+				st.Contract = nil
+			}
 			st.SyncStatus = func() (bool, error) { return state.synced, nil }
 			env, bee := stampEnv(t, nil, &st)
 
@@ -210,7 +212,7 @@ func TestStampLabelErrors(t *testing.T) {
 		{"no label", nil, id, `{}`, http.StatusBadRequest, "label is required"},
 		{"blank label", nil, id, `{"label":"  "}`, http.StatusBadRequest, "label is required"},
 		{"unknown batch", nil, strings.Repeat("cc", 32), `{"label":"x"}`, http.StatusNotFound, "issuer does not exist"},
-		{"no chain", func(e *stampingEnv) { e.stamping.ChainEnabled = false }, id, `{label`, http.StatusForbidden, "Chain is disabled. This endpoint is unavailable."},
+		{"no chain", func(e *stampingEnv) { e.stamping.Contract = nil }, id, `{label`, http.StatusForbidden, "Chain is disabled. This endpoint is unavailable."},
 		{"syncing", func(e *stampingEnv) { e.stamping.SyncStatus = func() (bool, error) { return false, nil } }, id, `{label`, http.StatusServiceUnavailable, "syncing in progress"},
 	}
 	for _, tc := range tests {
