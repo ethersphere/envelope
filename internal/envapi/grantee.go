@@ -362,7 +362,7 @@ func parseGranteeKeys(list []string) ([]*ecdsa.PublicKey, error) {
 // granteeLoadSaver reads through the node's RPC service and writes into
 // putter, without redundancy, encrypted for the grantee list, as bee's
 // grantee handlers do.
-func (api *Api) granteeLoadSaver(ctx context.Context, putter bytesPutter, encrypt bool, rLevel redundancy.Level) file.LoadSaver {
+func (api *Api) granteeLoadSaver(ctx context.Context, putter splitPutter, encrypt bool, rLevel redundancy.Level) file.LoadSaver {
 	return loadsave.New(rpcChunkGetter{rpc: api.chunks}, discardPutter{}, func() pipeline.Interface {
 		return builder.NewPipelineBuilder(ctx, putter, encrypt, redundancy.NONE)
 	}, rLevel)

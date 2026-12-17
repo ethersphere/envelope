@@ -73,7 +73,7 @@ func (api *Api) stampSignHandler(w http.ResponseWriter, _ *http.Request, req sta
 		api.log().Debug("sign stamp failed", "batch_id", hex.EncodeToString(req.batchID), "error", err)
 		api.log().Error(nil, "sign stamp failed")
 		if errors.Is(err, postage.ErrBucketFull) {
-			jsonhttp.PaymentRequired(w, "batch is overissued")
+			jsonhttp.PaymentRequired(w, msgBatchOverissued)
 		} else {
 			jsonhttp.InternalServerError(w, "stamping failed")
 		}

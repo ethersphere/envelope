@@ -61,7 +61,7 @@ var (
 		putError: func(err error) (int, string) {
 			switch {
 			case errors.Is(err, postage.ErrBucketFull):
-				return http.StatusPaymentRequired, "batch is overissued"
+				return http.StatusPaymentRequired, msgBatchOverissued
 			case errors.Is(err, postage.ErrInvalidBatchSignature):
 				return http.StatusBadRequest, "stamp signature is invalid"
 			default:

@@ -190,7 +190,7 @@ func TestBzzPostFileDirect(t *testing.T) {
 		encrypt bool
 		level   string // "" sends none: bee's default
 	}
-	var tests []tc
+	tests := make([]tc, 0, 9)
 	for _, size := range []int{0, 1, swarm.ChunkSize + 1, swarm.ChunkSize*swarm.Branches + 1} {
 		tests = append(tests, tc{size: size, name: "file.bin"})
 	}

@@ -27,6 +27,8 @@ const (
 	// msgDoneSplitFailed is bee's message when an upload fails as its
 	// upload session ends.
 	msgDoneSplitFailed = "done split failed"
+	// msgBatchOverissued is bee's answer for a batch with a full bucket.
+	msgBatchOverissued = "batch is overissued"
 )
 
 var (
@@ -108,7 +110,7 @@ func stampError(err error) (int, string) {
 	}
 	switch {
 	case errors.Is(err, postage.ErrBucketFull):
-		return http.StatusPaymentRequired, "batch is overissued"
+		return http.StatusPaymentRequired, msgBatchOverissued
 	case errors.Is(err, errStamperSetup):
 		return http.StatusBadRequest, "get putter failed"
 	default:

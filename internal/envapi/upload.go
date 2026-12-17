@@ -23,7 +23,7 @@ import (
 // drops what the upload stored (the tag's chunks, a half pin) and waits for
 // its pushes, as bee cleans up its session on any error answer.
 type upload struct {
-	bytesPutter
+	splitPutter
 	save  func() error
 	ended bool
 }
@@ -34,14 +34,14 @@ type upload struct {
 // error returned.
 func (api *Api) newUpload(ctx context.Context, stamper postage.Stamper, save func() error, stored, pin bool, tag uint64) (*upload, error) {
 	if !stored {
-		return &upload{bytesPutter: newPushPutter(ctx, api.chunks, stamper), save: save}, nil
+		return &upload{splitPutter: newPushPutter(ctx, api.chunks, stamper), save: save}, nil
 	}
 	session, err := api.uploads.Upload(ctx, pin, tag)
 	if err != nil {
 		_ = save()
 		return nil, fmt.Errorf("upload session: %w", err)
 	}
-	return &upload{bytesPutter: &storePutter{session: session, stamper: stamper}, save: save}, nil
+	return &upload{splitPutter: &storePutter{session: session, stamper: stamper}, save: save}, nil
 }
 
 // commit ends the upload that went through: it ends each of refs in order,

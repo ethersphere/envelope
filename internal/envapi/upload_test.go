@@ -20,7 +20,7 @@ import (
 	"github.com/ethersphere/bee/v2/pkg/swarm"
 )
 
-// recordingPutter is a bytesPutter that records how an upload ended it.
+// recordingPutter is a splitPutter that records how an upload ended it.
 type recordingPutter struct {
 	discardPutter
 	dones    []swarm.Address
@@ -60,7 +60,7 @@ func TestUploadEndsOnce(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			p := &recordingPutter{failAt: tc.failAt}
 			saves := 0
-			u := &upload{bytesPutter: p, save: func() error { saves++; return nil }}
+			u := &upload{splitPutter: p, save: func() error { saves++; return nil }}
 
 			if tc.abort {
 				u.abort()

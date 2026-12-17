@@ -152,7 +152,7 @@ func (api *Api) storeFile(ctx context.Context, body io.Reader, req bzzUpload, pu
 	if err != nil {
 		f := &uploadFailure{log: "file store failed", status: http.StatusInternalServerError, msg: "could not store file", err: err}
 		if errors.Is(err, postage.ErrBucketFull) {
-			f.status, f.msg = http.StatusPaymentRequired, "batch is overissued"
+			f.status, f.msg = http.StatusPaymentRequired, msgBatchOverissued
 		}
 		return swarm.ZeroAddress, f
 	}
@@ -189,7 +189,7 @@ func (api *Api) storeFile(ctx context.Context, body io.Reader, req bzzUpload, pu
 	if err != nil {
 		f := &uploadFailure{log: "manifest store failed", status: http.StatusInternalServerError, msg: "manifest store failed", err: err}
 		if errors.Is(err, postage.ErrBucketFull) {
-			f.status, f.msg = http.StatusPaymentRequired, "batch is overissued"
+			f.status, f.msg = http.StatusPaymentRequired, msgBatchOverissued
 		}
 		return swarm.ZeroAddress, f
 	}

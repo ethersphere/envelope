@@ -125,7 +125,7 @@ func isEmptyReference(ref swarm.Address) bool {
 // trie it writes are split into putter, stamped as the upload's own chunks,
 // and existing ones are read through the node's RPC service. A new history
 // and trie are ended in putter, as bee ends them in the upload session.
-func (api *Api) actEncrypt(ctx context.Context, putter bytesPutter, reference, history swarm.Address, rLevel redundancy.Level) (encrypted, newHistory swarm.Address, err error) {
+func (api *Api) actEncrypt(ctx context.Context, putter splitPutter, reference, history swarm.Address, rLevel redundancy.Level) (encrypted, newHistory swarm.Address, err error) {
 	ls := loadsave.New(rpcChunkGetter{rpc: api.chunks}, discardPutter{}, func() pipeline.Interface {
 		return builder.NewPipelineBuilder(ctx, putter, false, redundancy.NONE)
 	}, rLevel)

@@ -215,7 +215,7 @@ func (api *Api) bytesPostHandler(w http.ResponseWriter, r *http.Request, req spl
 		api.log().Debug("split write all failed", "error", err)
 		api.log().Error(nil, "split write all failed")
 		if errors.Is(err, postage.ErrBucketFull) {
-			jsonhttp.PaymentRequired(w, "batch is overissued")
+			jsonhttp.PaymentRequired(w, msgBatchOverissued)
 		} else {
 			jsonhttp.InternalServerError(w, "split write all failed")
 		}
@@ -237,8 +237,8 @@ func (api *Api) bytesPostHandler(w http.ResponseWriter, r *http.Request, req spl
 	}
 	api.log().Debug("bytes uploaded", "reference", encryptedReference, "tag", tag, "pin", req.pin)
 
-	if up.tag != 0 {
-		w.Header().Set(beeapi.SwarmTagHeader, strconv.FormatUint(up.tag, 10))
+	if tag != 0 {
+		w.Header().Set(beeapi.SwarmTagHeader, strconv.FormatUint(tag, 10))
 	}
 	w.Header().Set(beeapi.AccessControlExposeHeaders, beeapi.SwarmTagHeader)
 	if req.act {
@@ -281,7 +281,7 @@ func (api *Api) openSplitUpload(w http.ResponseWriter, r *http.Request, req spli
 		}
 	}
 
-	stamper, save, err := newStamper(api.stamping, req.batchID)
+	stamper, save, err := api.newStamper(req.batchID)
 	if err != nil {
 		api.log().Debug(putterLog, "batch_id", hex.EncodeToString(req.batchID), "error", err)
 		api.log().Error(nil, putterLog)
