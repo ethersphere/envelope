@@ -66,7 +66,8 @@ jobs:
       - name: Smoke test
         run: |
           docker run --rm envelope:ci envelope-info
-          docker run --rm envelope:ci printconfig 2>&1 | grep -x 'envelope-api-addr: :1733'
+          docker run --rm envelope:ci printconfig 2>&1 | grep -x 'envelope-api-addr: 127.0.0.1:1733'
+          docker run --rm -e BEE_ENVELOPE_API_ADDR=:1733 envelope:ci printconfig 2>&1 | grep -x 'envelope-api-addr: :1733'
       - name: Save image
         run: docker save envelope:ci | gzip > envelope-image.tar.gz
       - name: Upload image

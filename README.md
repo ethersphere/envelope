@@ -74,13 +74,18 @@ localhost so that clients only reach the envelope.
 ```sh
 docker build -t envelope .                                  # bee from cli-embedding-poc
 docker build --build-arg BEE_REF=<bee commit> -t envelope .  # pinned bee
-docker run -p 1733:1733 -p 1634:1634 -v bee-data:/home/bee/.bee envelope start ...
+docker run -e BEE_ENVELOPE_API_ADDR=:1733 -p 127.0.0.1:1733:1733 -p 1634:1634 \
+  -v bee-data:/home/bee/.bee envelope start ...
 ```
 
 The image follows bee's: same user (uid 999) and data volume
-(`/home/bee/.bee`), so a bee volume mounts unchanged. Inside the container the
-envelope API listens on `:1733`; bee's API stays on `127.0.0.1:1633` and is
-not exposed.
+(`/home/bee/.bee`), so a bee volume mounts unchanged, and no API address is
+set. The envelope API keeps its default, `127.0.0.1:1733`, which a published
+port can't reach; `-e BEE_ENVELOPE_API_ADDR=:1733` makes it listen on all of
+the container's interfaces. The envelope passes through bee's whole API,
+wallet and withdraw included, so publish it on the host's loopback
+(`-p 127.0.0.1:1733:1733`, as above) unless something else guards it. Bee's
+API stays on `127.0.0.1:1633` and is not exposed.
 
 ## Release builds
 

@@ -39,9 +39,10 @@ RUN mkdir -p /home/bee/.bee && chown 999:999 /home/bee/.bee && chmod 700 /home/b
 
 COPY --from=build /src/envelope/dist/envelope /usr/local/bin/envelope
 
-# The envelope API listens on all interfaces inside the container; bee's own
-# API keeps its default, 127.0.0.1:1633, reachable only from inside.
-ENV BEE_ENVELOPE_API_ADDR=:1733
+# Like bee's image, no API address is set: the envelope API keeps its default,
+# 127.0.0.1:1733, and bee's API its own, 127.0.0.1:1633. The envelope passes
+# through bee's whole API, wallet and withdraw included, so listening on all
+# interfaces is an explicit choice: -e BEE_ENVELOPE_API_ADDR=:1733.
 
 EXPOSE 1733 1634
 USER bee
