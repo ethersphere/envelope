@@ -24,11 +24,10 @@ import (
 
 // The batch writes (POST /stamps/{amount}/{depth},
 // PATCH /stamps/topup/{batch_id}/{amount} and
-// PATCH /stamps/dilute/{batch_id}/{depth}) are sent by the envelope: it
-// builds its own postage contract client from bee's library
-// (postagecontract.New) and sends through the node's transaction service.
-// A batch it buys is added to the node's stamp issuers, so the uploads and
-// the stamp reads see it at once. Statuses and messages follow bee's postage
+// PATCH /stamps/dilute/{batch_id}/{depth}) are sent by the envelope through
+// the node's postage contract client (node.PostageContract.Client), the one
+// bee's API uses. A batch it buys is added to the node's stamp issuers, so
+// the uploads and the stamp reads see it at once. Statuses and messages follow bee's postage
 // handlers (pkg/api/postage.go) and its gas header middleware.
 //
 // Only well-formed requests are served: anything bee would refuse while
@@ -63,12 +62,12 @@ type batchWrites struct {
 func newBatchWrites(st *node.Stamping) *batchWrites {
 	// Without the node's lock, the envelope leaves batch writes to bee
 	// rather than run them beside bee's.
-	if st == nil || st.Contract == nil || st.Contract.Writes == nil {
+	if st == nil || st.Contract == nil || st.Contract.Client == nil || st.Contract.Writes == nil {
 		return nil
 	}
 	c := st.Contract
 	return &batchWrites{
-		contract: postagecontract.New(c.Owner, c.Address, c.ABI, c.BZZToken, c.Transactions, st.Issuers, st.Batches, st.ChainEnabled, c.GasLimit),
+		contract: c.Client,
 		min:      c.MinFeePriority,
 		max:      c.MaxFeePriority,
 		writes:   c.Writes,

@@ -390,10 +390,16 @@ func TestBatchWritesFallBackToBee(t *testing.T) {
 			t.Helper()
 			return newStampingEnv(t, usableBatch()).stamping
 		}},
+		{"no contract client", func(t *testing.T) *node.Stamping {
+			t.Helper()
+			st := newStampingEnv(t, usableBatch()).stamping
+			st.Contract = &node.PostageContract{Writes: semaphore.NewWeighted(1)}
+			return st
+		}},
 		{"no batch write lock", func(t *testing.T) *node.Stamping {
 			t.Helper()
 			st := newStampingEnv(t, usableBatch()).stamping
-			st.Contract = &node.PostageContract{}
+			st.Contract = &node.PostageContract{Client: contractmock.New()}
 			return st
 		}},
 	} {
@@ -474,8 +480,10 @@ func TestBatchCreateAddsIssuer(t *testing.T) {
 			return nil, errors.New("unknown tx")
 		}),
 	)
+	// The node's client, as bee builds it in NewBee.
+	client := postagecontract.New(owner, postageAddr, postageABI, bzzAddr, tx, e.stamping.Issuers, e.stamping.Batches, true, 0)
 	e.stamping.Contract = &node.PostageContract{
-		Owner: owner, Address: postageAddr, ABI: postageABI, BZZToken: bzzAddr, Transactions: tx,
+		Client:         client,
 		MinFeePriority: transaction.FeePriorityLow, MaxFeePriority: transaction.FeePriorityAggressive,
 		Writes: semaphore.NewWeighted(1),
 	}
@@ -525,6 +533,7 @@ func TestBatchWritesShareNodeLock(t *testing.T) {
 	e := newStampingEnv(t, usableBatch())
 	nodeLock := semaphore.NewWeighted(1)
 	e.stamping.Contract = &node.PostageContract{
+		Client:         contractmock.New(),
 		MinFeePriority: transaction.FeePriorityLow, MaxFeePriority: transaction.FeePriorityAggressive,
 		Writes: nodeLock,
 	}

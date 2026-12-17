@@ -15,6 +15,7 @@ import (
 
 	"github.com/ethersphere/bee/v2/pkg/cac"
 	"github.com/ethersphere/bee/v2/pkg/node"
+	contractmock "github.com/ethersphere/bee/v2/pkg/postage/postagecontract/mock"
 	"github.com/ethersphere/bee/v2/pkg/transaction"
 	"golang.org/x/sync/semaphore"
 )
@@ -28,6 +29,7 @@ func TestV1RoutesInProcess(t *testing.T) {
 	// answers 429 itself, which shows the route is its own.
 	writes := semaphore.NewWeighted(1)
 	e.stamping.Contract = &node.PostageContract{
+		Client:         contractmock.New(),
 		MinFeePriority: transaction.FeePriorityLow, MaxFeePriority: transaction.FeePriorityAggressive,
 		Writes: writes,
 	}
