@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethersphere/bee/v2/pkg/cac"
 	"github.com/ethersphere/bee/v2/pkg/crypto"
 	"github.com/ethersphere/bee/v2/pkg/log"
@@ -25,6 +26,7 @@ import (
 	"github.com/ethersphere/bee/v2/pkg/postage"
 	batchstoremock "github.com/ethersphere/bee/v2/pkg/postage/batchstore/mock"
 	"github.com/ethersphere/bee/v2/pkg/soc"
+	"github.com/ethersphere/bee/v2/pkg/storage"
 	"github.com/ethersphere/bee/v2/pkg/storage/inmemstore"
 	"github.com/ethersphere/bee/v2/pkg/swarm"
 )
@@ -46,7 +48,11 @@ type testBatch struct {
 type stampingEnv struct {
 	stamping *node.Stamping
 	owner    []byte // Ethereum address of the signer
-	batch    testBatch
+	// stamps and signer are the stamper store and key behind
+	// stamping.NewStamper, which a node keeps to itself.
+	stamps storage.Store
+	signer crypto.Signer
+	batch  testBatch
 	// closeIssuers closes the issuer service, which saves dirty issuers to
 	// the store; the test cleanup calls it too.
 	closeIssuers func() error
@@ -93,20 +99,31 @@ func newStampingEnv(t *testing.T, b testBatch) *stampingEnv {
 		t.Fatal(err)
 	}
 
+	signer := crypto.NewDefaultSigner(key)
 	return &stampingEnv{
 		stamping: &node.Stamping{
-			Issuers: issuers,
-			Stamps:  store,
-			Batches: batches,
-			Signer:  crypto.NewDefaultSigner(key),
+			Issuers:    issuers,
+			Batches:    batches,
+			Owner:      common.BytesToAddress(owner),
+			NewStamper: newStamper(store, signer),
 			// A node with a chain backend; no client: batch writes go to bee.
 			Contract:   &node.PostageContract{},
 			BlockTime:  5 * time.Second,
 			SyncStatus: func() (bool, error) { return true, nil },
 		},
 		owner:        owner,
+		stamps:       store,
+		signer:       signer,
 		batch:        b,
 		closeIssuers: closeIssuers,
+	}
+}
+
+// newStamper is node.Stamping.NewStamper as bee builds it, over the given
+// stamper store and key.
+func newStamper(store storage.Store, signer crypto.Signer) func(*postage.StampIssuer) postage.Stamper {
+	return func(issuer *postage.StampIssuer) postage.Stamper {
+		return postage.NewStamper(store, issuer, signer)
 	}
 }
 

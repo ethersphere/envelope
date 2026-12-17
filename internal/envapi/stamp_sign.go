@@ -84,14 +84,8 @@ func (api *Api) stampSignHandler(w http.ResponseWriter, _ *http.Request, req sta
 		jsonhttp.InternalServerError(w, "failed to save stamp issuer")
 		return
 	}
-	issuer, err := st.Signer.EthereumAddress()
-	if err != nil {
-		api.log().Error(err, "sign stamp: signer ethereum address failed")
-		jsonhttp.InternalServerError(w, "signer ethereum address")
-		return
-	}
 	jsonhttp.Created(w, stampSignResponse{
-		Issuer:    issuer.Hex(),
+		Issuer:    st.Owner.Hex(),
 		Index:     hex.EncodeToString(stamp.Index()),
 		Timestamp: hex.EncodeToString(stamp.Timestamp()),
 		Signature: hex.EncodeToString(stamp.Sig()),

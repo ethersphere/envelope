@@ -183,7 +183,7 @@ func TestStampLabelInProcess(t *testing.T) {
 
 	// Saved at once, as bee does: a fresh issuer service on the same store
 	// has the label without closing the first one.
-	reopened, err := postage.NewService(log.Noop, e.stamping.Stamps, e.stamping.Batches, 1, false)
+	reopened, err := postage.NewService(log.Noop, e.stamps, e.stamping.Batches, 1, false)
 	if err != nil {
 		t.Fatal(err)
 	}

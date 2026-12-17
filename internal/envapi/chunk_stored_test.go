@@ -294,8 +294,10 @@ func TestChunkStoredErrors(t *testing.T) {
 					} else {
 						// The batch is not on chain, so stamp with a usable
 						// twin of it that has the same key.
-						signer = &stampingEnv{stamping: newStampingEnv(t, usableBatch()).stamping, batch: e.batch}
-						signer.stamping.Signer = e.stamping.Signer
+						twin := newStampingEnv(t, usableBatch())
+						signer = &stampingEnv{stamping: twin.stamping, batch: e.batch}
+						signer.stamping.Owner = e.stamping.Owner
+						signer.stamping.NewStamper = newStamper(twin.stamps, e.signer)
 					}
 					header["Swarm-Postage-Stamp"] = callerStamp(t, signer, ch)
 				}

@@ -104,7 +104,7 @@ func savedStamps(t *testing.T, e *stampingEnv) uint32 {
 	if err := e.closeIssuers(); err != nil {
 		t.Fatal(err)
 	}
-	reopened, err := postage.NewService(log.Noop, e.stamping.Stamps, e.stamping.Batches, 1, false)
+	reopened, err := postage.NewService(log.Noop, e.stamps, e.stamping.Batches, 1, false)
 	if err != nil {
 		t.Fatal(err)
 	}

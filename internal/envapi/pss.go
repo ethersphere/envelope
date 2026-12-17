@@ -131,7 +131,7 @@ func (api *Api) pssSendHandler(w http.ResponseWriter, r *http.Request, req pssSe
 		}
 		return
 	}
-	stamper := api.gate.wrap(postage.NewStamper(st.Stamps, issuer, st.Signer))
+	stamper := api.gate.wrap(st.NewStamper(issuer))
 
 	if err := api.pssPush(r, req, payload, stamper); err != nil {
 		logger.Debug("send payload failed", "topic", r.PathValue("topic"), "error", err)

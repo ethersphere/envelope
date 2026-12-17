@@ -86,7 +86,7 @@ func (api *Api) newStamper(batchID []byte) (postage.Stamper, func() error, error
 	if !exists || !st.Issuers.IssuerUsable(issuer) {
 		return nil, nil, errBatchUnusable
 	}
-	return api.gate.wrap(postage.NewStamper(st.Stamps, issuer, st.Signer)), save, nil
+	return api.gate.wrap(st.NewStamper(issuer)), save, nil
 }
 
 // stamperError maps the newStamper errors that bee's upload and stamp
