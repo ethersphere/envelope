@@ -6,15 +6,18 @@ package envapi
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strconv"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -291,6 +294,71 @@ func TestBytesPostStoredRouting(t *testing.T) {
 			}
 			if bee.method != http.MethodPost || bee.path != "/bytes" || bee.body != "routing" {
 				t.Fatalf("bee got %q %q %q, want the request as it came", bee.method, bee.path, bee.body)
+			}
+		})
+	}
+}
+
+// failingCommit is the node's upload store whose sessions fail to commit,
+// counting their cleanups.
+type failingCommit struct {
+	*storer.DB
+	cleanups atomic.Int32
+}
+
+func (u *failingCommit) Upload(ctx context.Context, pin bool, id uint64) (storer.PutterSession, error) {
+	s, err := u.DB.Upload(ctx, pin, id)
+	if err != nil {
+		return nil, err
+	}
+	return failingCommitSession{PutterSession: s, cleanups: &u.cleanups}, nil
+}
+
+type failingCommitSession struct {
+	storer.PutterSession
+	cleanups *atomic.Int32
+}
+
+func (failingCommitSession) Done(swarm.Address) error { return errors.New("commit failed") }
+
+func (s failingCommitSession) Cleanup() error {
+	s.cleanups.Add(1)
+	return s.PutterSession.Cleanup()
+}
+
+// TestBytesPostStoredCommitFails checks that a stored POST /bytes whose
+// final commit fails answers 500 and cleans the session up, as bee's handler
+// does on any error answer: no chunk of the upload is left in the store for
+// the pusher, pinned or not.
+func TestBytesPostStoredCommitFails(t *testing.T) {
+	data := make([]byte, 3*swarm.ChunkSize)
+	_, _ = rand.Read(data)
+	_, wantChunks := splitOffline(t, data, false, redundancy.DefaultUploadLevel)
+
+	for _, pin := range []bool{false, true} {
+		t.Run(fmt.Sprintf("pin=%t", pin), func(t *testing.T) {
+			e := newStampingEnv(t, usableBatch())
+			uploads := &failingCommit{DB: newUploadStore(t)}
+			bee := &fakeBee{}
+			beeSrv := httptest.NewServer(bee)
+			t.Cleanup(beeSrv.Close)
+			beeURL, _ := url.Parse(beeSrv.URL)
+			env := httptest.NewServer((&Api{beeURL: beeURL, stamping: e.stamping, chunks: &fakeChunks{}, uploads: uploads}).newRouter())
+			t.Cleanup(env.Close)
+
+			header := map[string]string{"Swarm-Postage-Batch-Id": hex.EncodeToString(e.batch.id), "Swarm-Pin": strconv.FormatBool(pin)}
+			status, _, body := postBytes(t, env.URL+"/bytes", data, header)
+			if status != http.StatusInternalServerError || bee.method != "" {
+				t.Fatalf("got %d %s, bee %q; want 500 served in-process", status, body, bee.method)
+			}
+			if n := uploads.cleanups.Load(); n != 1 {
+				t.Fatalf("session cleaned up %d times, want once", n)
+			}
+			for a := range wantChunks {
+				addr, _ := swarm.ParseHexAddress(a)
+				if has, _ := uploads.ChunkStore().Has(t.Context(), addr); has {
+					t.Fatalf("chunk %s of the failed upload left in the store", a)
+				}
 			}
 		})
 	}

@@ -214,7 +214,11 @@ func (api *Api) bytesPostHandler(w http.ResponseWriter, r *http.Request, req spl
 	case err != nil || actErr != nil:
 		putter.cleanup()
 	default:
-		pushErr = putter.done(reference)
+		// Bee cleans up on any error answer, a failed commit included: the
+		// session's chunks are not left for the pusher, nor a half pin.
+		if pushErr = putter.done(reference); pushErr != nil {
+			putter.cleanup()
+		}
 	}
 	_ = save()
 	if err != nil {
