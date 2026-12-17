@@ -165,7 +165,7 @@ func (api *Api) storeChunk(w http.ResponseWriter, r *http.Request, up chunkUploa
 // which must be in the node's batch store.
 func (api *Api) chunkStamper(up chunkUpload) (postage.Stamper, func() error, error) {
 	if up.batchID != nil {
-		return newStamper(api.stamping, up.batchID)
+		return api.newStamper(up.batchID)
 	}
 	stamp := new(postage.Stamp)
 	if err := stamp.UnmarshalBinary(up.stamp); err != nil {

@@ -23,7 +23,7 @@ import (
 // as a client signs one with POST /envelope/{address}.
 func callerStamp(t *testing.T, st *stampingEnv, ch swarm.Chunk) string {
 	t.Helper()
-	stamp, err := stampChunk(st.stamping, st.batch.id, ch.Address(), ch.Data())
+	stamp, err := (&Api{stamping: st.stamping}).stampChunk(st.batch.id, ch.Address(), ch.Data())
 	if err != nil {
 		t.Fatal(err)
 	}

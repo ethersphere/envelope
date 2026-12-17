@@ -258,7 +258,7 @@ func TestSOCPostErrors(t *testing.T) {
 			if tc.preload {
 				for i := range 2 {
 					filler, _ := cac.New([]byte{byte(i)})
-					if _, err := stampChunk(e.stamping, e.batch.id, filler.Address(), filler.Data()); err != nil {
+					if _, err := (&Api{stamping: e.stamping}).stampChunk(e.batch.id, filler.Address(), filler.Data()); err != nil {
 						t.Fatalf("fill the batch: %v", err)
 					}
 				}

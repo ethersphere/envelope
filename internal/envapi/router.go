@@ -616,7 +616,7 @@ func (api *Api) chunkPostHandler(w http.ResponseWriter, r *http.Request, up chun
 		return
 	}
 	if up.batchID != nil {
-		stamp, err := stampChunk(api.stamping, up.batchID, up.addr, up.data)
+		stamp, err := api.stampChunk(up.batchID, up.addr, up.data)
 		if err != nil {
 			status, msg := stampError(err)
 			api.log().Debug("chunk stamping failed", "chunk_address", up.addr, "batch_id", hex.EncodeToString(up.batchID), "error", err)

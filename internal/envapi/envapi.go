@@ -19,6 +19,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/ethersphere/bee/v2/pkg/log"
@@ -70,6 +71,9 @@ type Api struct {
 	batches *batchWrites
 
 	corsAllowedOrigins []string // origins allowed to read the envelope's own routes
+
+	// gate ends stamping when the envelope stops; nil never closes.
+	gate *stampGate
 }
 
 // Flags registers the envelope's flags onto bee's start command.
@@ -80,8 +84,15 @@ func Flags(fs *pflag.FlagSet) {
 // Server is the envelope's HTTP API. Its Start and Stop are bee's
 // post-node-start and pre-node-shutdown hooks.
 type Server struct {
-	mu  sync.Mutex
-	srv *http.Server // nil until started
+	mu   sync.Mutex
+	srv  *http.Server // nil until started
+	gate *stampGate   // the API's stamping, closed by Stop
+
+	running atomic.Int64  // requests being handled
+	timeout time.Duration // for each stage of Stop; zero is shutdownTimeout
+
+	stopOnce sync.Once
+	stopErr  error
 }
 
 // Start is the post-node-start hook. It boots the envelope's HTTP API in a
@@ -93,11 +104,16 @@ func (s *Server) Start(ctx context.Context, b *node.Bee, cfg *viper.Viper) error
 	return err
 }
 
-// Stop is the pre-node-shutdown hook. It stops the envelope's HTTP API and
-// waits, up to shutdownTimeout, for the requests it is serving: they use the
-// node's stamping state, which the node closes once Stop returns. A stamp
-// issued after the node saved its stamp issuers would not be counted, and
-// the next start would hand out its index again.
+// Stop is the pre-node-shutdown hook. It stops the envelope's HTTP API
+// before the node closes its stamping state: a stamp issued after the node
+// saved its stamp issuers would not be counted, and the next start would
+// hand out its index again.
+//
+// Stop waits up to the timeout for the requests being served to finish, then
+// closes the stamp gate, so no stamp is issued once it returns. Requests
+// still running then have their connection closed, which also cancels their
+// context, and Stop waits up to the timeout again for their handlers to
+// return. Calls after the first return its result.
 func (s *Server) Stop() error {
 	s.mu.Lock()
 	srv := s.srv
@@ -105,12 +121,33 @@ func (s *Server) Stop() error {
 	if srv == nil {
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
-	defer cancel()
-	if err := srv.Shutdown(ctx); err != nil {
-		return fmt.Errorf("envelope api shutdown: %w", err)
+	s.stopOnce.Do(func() { s.stopErr = s.stop(srv) })
+	return s.stopErr
+}
+
+func (s *Server) stop(srv *http.Server) error {
+	timeout := s.timeout
+	if timeout == 0 {
+		timeout = shutdownTimeout
 	}
-	return nil
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	err := srv.Shutdown(ctx)
+	s.gate.close()
+	if err == nil {
+		return nil
+	}
+
+	// Requests are still running: end them. They can issue no stamp now.
+	_ = srv.Close()
+	deadline := time.Now().Add(timeout)
+	for s.running.Load() > 0 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if n := s.running.Load(); n > 0 {
+		return fmt.Errorf("envelope api shutdown: %w: %d requests still running", err, n)
+	}
+	return fmt.Errorf("envelope api shutdown: %w", err)
 }
 
 // start performs the listen+serve and returns the bound address. It is the
@@ -134,6 +171,7 @@ func (s *Server) start(ctx context.Context, b *node.Bee, cfg *viper.Viper) (stri
 		logger:             logger,
 		beeURL:             beeURL,
 		corsAllowedOrigins: cfg.GetStringSlice(optionCORSAllowedOrigins),
+		gate:               &stampGate{},
 	}
 	if b != nil {
 		api.chunks = b.RPCService
@@ -143,8 +181,13 @@ func (s *Server) start(ctx context.Context, b *node.Bee, cfg *viper.Viper) (stri
 		api.access = b.AccessControl
 		api.batches = newBatchWrites(b.Stamping)
 	}
+	router := api.newRouter()
 	srv := &http.Server{
-		Handler:           api.newRouter(),
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			s.running.Add(1)
+			defer s.running.Add(-1)
+			router.ServeHTTP(w, r)
+		}),
 		ReadHeaderTimeout: readHeaderTimeout,
 		IdleTimeout:       idleTimeout,
 		ErrorLog:          newErrorLog(logger, "envelope api server"),
@@ -152,14 +195,13 @@ func (s *Server) start(ctx context.Context, b *node.Bee, cfg *viper.Viper) (stri
 
 	s.mu.Lock()
 	s.srv = srv
+	s.gate = api.gate
 	s.mu.Unlock()
 
-	// Also shut down when ctx ends, for runs that stop without Stop.
+	// Also stop when ctx ends, for runs that stop without Stop.
 	go func() {
 		<-ctx.Done()
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
-		defer cancel()
-		_ = srv.Shutdown(shutdownCtx)
+		_ = s.Stop()
 	}()
 
 	go func() {

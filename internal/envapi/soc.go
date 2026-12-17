@@ -108,7 +108,7 @@ func (api *Api) socPostHandler(w http.ResponseWriter, r *http.Request, up chunkU
 		return
 	}
 	if up.batchID != nil {
-		stamp, err := stampChunk(api.stamping, up.batchID, up.addr, up.data)
+		stamp, err := api.stampChunk(up.batchID, up.addr, up.data)
 		if err != nil {
 			status, msg := socStampError(err)
 			api.log().Debug("soc stamping failed", "chunk_address", up.addr, "batch_id", hex.EncodeToString(up.batchID), "error", err)

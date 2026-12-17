@@ -236,7 +236,7 @@ func (api *Api) granteeWriteHandler(w http.ResponseWriter, r *http.Request, req 
 		return
 	}
 
-	stamper, save, err := newStamper(api.stamping, req.batchID)
+	stamper, save, err := api.newStamper(req.batchID)
 	if err != nil {
 		api.log().Debug("putter failed", "batch_id", hex.EncodeToString(req.batchID), "error", err)
 		api.log().Error(nil, "putter failed")

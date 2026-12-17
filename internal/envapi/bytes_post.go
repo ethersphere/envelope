@@ -171,7 +171,7 @@ func (api *Api) bytesPostHandler(w http.ResponseWriter, r *http.Request, req spl
 		}
 	}
 
-	stamper, save, err := newStamper(api.stamping, req.batchID)
+	stamper, save, err := api.newStamper(req.batchID)
 	if err != nil {
 		api.log().Debug("get putter failed", "batch_id", hex.EncodeToString(req.batchID), "error", err)
 		api.log().Error(nil, "get putter failed")

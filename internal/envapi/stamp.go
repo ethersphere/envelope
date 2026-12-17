@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"net/http"
 
-	"github.com/ethersphere/bee/v2/pkg/node"
 	"github.com/ethersphere/bee/v2/pkg/postage"
 	"github.com/ethersphere/bee/v2/pkg/storage"
 	"github.com/ethersphere/bee/v2/pkg/swarm"
@@ -44,8 +43,8 @@ var (
 // It uses the node's own stamping state (node.Stamping), the same issuers
 // and stamp store that bee's upload paths use, so the bucket counters are
 // never kept twice. A chunk stamped again with the same batch keeps its index.
-func stampChunk(st *node.Stamping, batchID []byte, addr swarm.Address, data []byte) ([]byte, error) {
-	stamper, save, err := newStamper(st, batchID)
+func (api *Api) stampChunk(batchID []byte, addr swarm.Address, data []byte) ([]byte, error) {
+	stamper, save, err := api.newStamper(batchID)
 	if err != nil {
 		return nil, err
 	}
@@ -70,8 +69,10 @@ func stampChunk(st *node.Stamping, batchID []byte, addr swarm.Address, data []by
 
 // newStamper returns a stamper for batchID and the function that marks its
 // issuer dirty. It follows bee's getStamper (pkg/api): the batch must be on
-// chain, have an issuer on this node, and be usable.
-func newStamper(st *node.Stamping, batchID []byte) (postage.Stamper, func() error, error) {
+// chain, have an issuer on this node, and be usable. The stamper issues
+// stamps only while the API's stamp gate is open.
+func (api *Api) newStamper(batchID []byte) (postage.Stamper, func() error, error) {
+	st := api.stamping
 	exists, err := st.Batches.Exists(batchID)
 	if err != nil {
 		return nil, nil, fmt.Errorf("%w: batch exists: %w", errStamperSetup, err)
@@ -83,7 +84,7 @@ func newStamper(st *node.Stamping, batchID []byte) (postage.Stamper, func() erro
 	if !exists || !st.Issuers.IssuerUsable(issuer) {
 		return nil, nil, errBatchUnusable
 	}
-	return postage.NewStamper(st.Stamps, issuer, st.Signer), save, nil
+	return api.gate.wrap(postage.NewStamper(st.Stamps, issuer, st.Signer)), save, nil
 }
 
 // stamperError maps the newStamper errors that bee's upload and stamp
