@@ -346,8 +346,9 @@ func TestBzzPostV1(t *testing.T) {
 // TestBzzPostRouting checks which POST /bzz requests the envelope serves
 // itself and which go to bee: the single files whose upload headers POST
 // /bytes would serve, whose Swarm-Collection parses and whose name bee
-// accepts. Directories, ACT without the node's access control and requests
-// bee refuses (a name longer than a manifest path too) go to bee.
+// accepts. ACT without the node's access control and requests bee refuses (a
+// name longer than a manifest path too) go to bee. Directories are in
+// TestBzzPostDirRouting.
 func TestBzzPostRouting(t *testing.T) {
 	e := newStampingEnv(t, usableBatch())
 	tests := []struct {
@@ -364,10 +365,7 @@ func TestBzzPostRouting(t *testing.T) {
 		{name: "tar without collection", header: directUpload(e.batch.id, "Content-Type", "application/x-tar"), inProcess: true},
 		{name: "unparsable content type", header: directUpload(e.batch.id, "Content-Type", "multipart/form-data; boundary"), inProcess: true},
 		{name: "index document ignored", header: directUpload(e.batch.id, "Swarm-Index-Document", "a/b"), inProcess: true},
-		{name: "collection", header: directUpload(e.batch.id, "Swarm-Collection", "true", "Content-Type", "application/x-tar")},
 		{name: "collection malformed", header: directUpload(e.batch.id, "Swarm-Collection", "x")},
-		{name: "multipart", header: directUpload(e.batch.id, "Content-Type", "multipart/form-data; boundary=x")},
-		{name: "multipart, blank around", header: directUpload(e.batch.id, "Content-Type", "  Multipart/Form-Data; boundary=x ")},
 		{name: "name with a leading slash", query: "?name=/a.txt", header: directUpload(e.batch.id)},
 		{name: "longest name", query: "?name=" + strings.Repeat("a", mantaray.MaxPathLength), header: directUpload(e.batch.id), inProcess: true},
 		{name: "name too long", query: "?name=" + strings.Repeat("a", mantaray.MaxPathLength+1), header: directUpload(e.batch.id)},

@@ -34,25 +34,31 @@ const (
 )
 
 // bzzUpload is a POST /bzz request the envelope uploads itself: a single
-// file, with its headers and query parsed as bee parses them.
+// file or a directory, with its headers and query parsed as bee parses them.
 type bzzUpload struct {
 	splitUpload
+	// dir is a directory upload (Swarm-Collection: true, or a
+	// multipart/form-data body), served by bzzDirPostHandler.
+	dir bool
 	// contentType is the Content-Type, trimmed as bee trims it. When it is
-	// empty, bee detects one from the start of the body.
+	// empty, bee detects one from the start of a single file, and refuses a
+	// directory.
 	contentType string
 	// name is the file's name, from the name query parameter. When it is
-	// empty, the file is named by its reference, as in bee.
+	// empty, the file is named by its reference, as in bee. A directory
+	// upload has none.
 	name string
 }
 
 // inProcessBzzPost reports whether a POST /bzz request is one the envelope
 // uploads itself, and returns it: the upload headers bee's POST /bytes also
-// reads must allow it (see inProcessSplitUpload), Swarm-Collection must
-// parse, and it must be a single file, not a directory (Swarm-Collection
-// true, or a multipart/form-data body), with a name query parameter bee
-// accepts: no leading slash, and no longer than a manifest path. Bee gets
-// everything else, so it gives its own answer to it. Only the headers and
-// query are read; the body is left for whoever serves it.
+// reads must allow it (see inProcessSplitUpload) and Swarm-Collection must
+// parse. A directory (Swarm-Collection true, or a multipart/form-data body)
+// is taken as it comes: bee answers its other faults only once it has read
+// its tag and batch, as the envelope does. A single file needs a name query
+// parameter bee accepts: no leading slash, and no longer than a manifest
+// path. Bee gets everything else, so it gives its own answer to it. Only
+// the headers and query are read; the body is left for whoever serves it.
 func (api *Api) inProcessBzzPost(r *http.Request) (bzzUpload, bool) {
 	up, ok := api.inProcessSplitUpload(r)
 	if !ok {
@@ -65,7 +71,7 @@ func (api *Api) inProcessBzzPost(r *http.Request) (bzzUpload, bool) {
 	contentType := strings.TrimSpace(r.Header.Get(beeapi.ContentTypeHeader))
 	mt, _, err := mime.ParseMediaType(contentType)
 	if collection || err == nil && mt == multipartFormData {
-		return bzzUpload{}, false
+		return bzzUpload{splitUpload: up, dir: true, contentType: contentType}, true
 	}
 	// Bee refuses a name that starts with a slash, and one longer than a
 	// manifest path may be, before it reads the body.
@@ -139,17 +145,19 @@ func (api *Api) bzzPostHandler(w http.ResponseWriter, r *http.Request, req bzzUp
 		return
 	}
 	api.log().Debug("bzz uploaded", "reference", reference, "tag", up.tag, "pin", req.pin)
-	api.bzzCreated(w, req.splitUpload, up.tag, reference, history)
+	api.bzzCreated(w, req.splitUpload, up.tag, reference, history, true)
 }
 
 // bzzCreated answers a POST /bzz that went through as bee does: 201 with the
-// reference, also as ETag, the tag of a stored upload, and for an ACT upload
-// the history address.
-func (api *Api) bzzCreated(w http.ResponseWriter, req splitUpload, tag uint64, reference, history swarm.Address) {
+// reference, also as ETag when etag is set (a single file), the tag of a
+// stored upload, and for an ACT upload the history address.
+func (api *Api) bzzCreated(w http.ResponseWriter, req splitUpload, tag uint64, reference, history swarm.Address, etag bool) {
 	if tag != 0 {
 		w.Header().Set(beeapi.SwarmTagHeader, strconv.FormatUint(tag, 10))
 	}
-	w.Header().Set(beeapi.ETagHeader, fmt.Sprintf("%q", reference.String()))
+	if etag {
+		w.Header().Set(beeapi.ETagHeader, fmt.Sprintf("%q", reference.String()))
+	}
 	w.Header().Set(beeapi.AccessControlExposeHeaders, beeapi.SwarmTagHeader)
 	if req.act {
 		w.Header().Set(beeapi.SwarmActHistoryAddressHeader, history.String())

@@ -591,6 +591,8 @@ var beeFuncs = []struct {
 	{"pkg/api/bytes.go", "bytesGetHandler", "bytesGetHandler (bytes.go)", "8562f3e4404de642"},
 	{"pkg/api/bzz.go", "bzzUploadHandler", "bzzPostHandler (bzz_post.go)", "30e859d6dffd8acb"},
 	{"pkg/api/bzz.go", "fileUploadHandler", "bzzPostHandler (bzz_post.go)", "b0d21ed404be0fd9"},
+	{"pkg/api/dirs.go", "dirUploadHandler", "bzzDirPostHandler (bzz_dir.go)", "62abae614b9cdd0c"},
+	{"pkg/api/dirs.go", "storeDir", "storeDir (bzz_dir.go)", "90524a944b2b75e1"},
 	{"pkg/api/bzz.go", "bzzDownloadHandler", "bzzGetHandler (bzz.go)", "26675eb1207bd96d"},
 	{"pkg/api/bzz.go", "serveReference", "bzzGetHandler (bzz.go)", "5290c965afa052a3"},
 	{"pkg/api/bzz.go", "resolveFeed", "resolveFeed (bzz.go)", "d6fbca1919982314"},

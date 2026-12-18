@@ -226,7 +226,7 @@ if [ "$target" = envelope ] && [ -n "$geth" ]; then
 	missing=0
 	for route in \
 		"GET /bytes/" "HEAD /bytes/" "POST /bytes" \
-		"GET /bzz/" \
+		"GET /bzz/" "POST /bzz" \
 		"GET /chunks/" "POST /chunks" \
 		"POST /soc/" \
 		"GET /stamps" "PATCH /stamps/" "POST /stamps/" "GET /batches" \

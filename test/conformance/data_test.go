@@ -13,8 +13,12 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/json"
+	"fmt"
+	"mime/multipart"
 	"net/http"
+	"net/textproto"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -216,6 +220,96 @@ func siteTar(t *testing.T) string {
 		t.Fatal(err)
 	}
 	return buf.String()
+}
+
+// TestBzzDirMultipart checks a directory POST /bzz with a multipart body,
+// as bee's own TestDirs sends one ("explicit index and error filename"):
+// the reference bee's test expects, no ETag, and the files, index and error
+// documents read back.
+func TestBzzDirMultipart(t *testing.T) {
+	t.Parallel()
+	base := target(t)
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	for _, f := range []struct{ name, data string }{{"index.html", "<h1>Swarm"}, {"error.html", "<h2>404"}} {
+		hdr := make(textproto.MIMEHeader)
+		hdr.Set("Content-Disposition", fmt.Sprintf("form-data; name=%q", f.name))
+		hdr.Set("Content-Type", "text/html; charset=utf-8")
+		hdr.Set("Content-Length", strconv.Itoa(len(f.data)))
+		part, err := mw.CreatePart(hdr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := part.Write([]byte(f.data)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := mw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	ref, resp := upload(t, base.String(), "/bzz", map[string]string{
+		"Content-Type":         fmt.Sprintf("multipart/form-data; boundary=%q", mw.Boundary()),
+		"Swarm-Collection":     "true",
+		"Swarm-Index-Document": "index.html",
+		"Swarm-Error-Document": "error.html",
+	}, buf.String())
+	if want := "2cd9a6ac11eefbb71b372fb97c3ef64109c409955964a294fdc183c1014b3844"; ref != want {
+		t.Fatalf("reference = %s, want %s (bee's TestDirs)", ref, want)
+	}
+	wantHeader(t, resp, "Etag", "")
+	for p, want := range map[string]string{"/": "<h1>Swarm", "/index.html": "<h1>Swarm", "/error.html": "<h2>404", "/nope": "<h2>404"} {
+		got := do(t, base, request{path: "/bzz/" + ref + p})
+		if got.status != http.StatusOK || got.body != want {
+			t.Errorf("GET %s: status %d, body %q; want 200, %q", p, got.status, got.body, want)
+		}
+	}
+}
+
+// TestBzzDirErrors checks bee's answers to directory uploads it refuses: no
+// body, no or another content type, a body that isn't a tar, a tar with no
+// file, and an index document with a slash.
+func TestBzzDirErrors(t *testing.T) {
+	t.Parallel()
+	base := target(t)
+	var empty bytes.Buffer
+	tw := tar.NewWriter(&empty)
+	if err := tw.WriteHeader(&tar.Header{Name: "empty/", Mode: 0o600}); err != nil {
+		t.Fatal(err)
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		name, body, contentType, index string
+		status                         int
+		message                        string
+	}{
+		{"no body", "", "application/x-tar", "", http.StatusBadRequest, "could not validate request"},
+		{"no content type", siteTar(t), "", "", http.StatusBadRequest, "invalid content-type"},
+		{"other content type", siteTar(t), "other", "", http.StatusBadRequest, "invalid content-type"},
+		{"not a tar", "some data", "application/x-tar", "", http.StatusInternalServerError, "could not store directory"},
+		{"empty directory", empty.String(), "application/x-tar", "", http.StatusBadRequest, "no files in root directory"},
+		{"index document with a slash", siteTar(t), "application/x-tar", "a/index.html", http.StatusInternalServerError, "could not store directory"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			h := map[string]string{
+				"Swarm-Postage-Batch-Id": batch(t),
+				"Swarm-Deferred-Upload":  "true",
+				"Swarm-Collection":       "true",
+				"Content-Type":           tc.contentType,
+			}
+			if tc.index != "" {
+				h["Swarm-Index-Document"] = tc.index
+			}
+			resp := do(t, base, request{method: http.MethodPost, path: "/bzz", header: h, body: tc.body})
+			var got apiError
+			if err := json.Unmarshal([]byte(resp.body), &got); err != nil || resp.status != tc.status || got.Message != tc.message {
+				t.Fatalf("status %d, body %q; want %d %q", resp.status, resp.body, tc.status, tc.message)
+			}
+		})
+	}
 }
 
 // TestBzzRedirects checks bee's trailing-slash redirects on a website: 308

@@ -247,12 +247,14 @@ func (api *Api) newRouter() http.Handler {
 		})).ServeHTTP(w, r)
 	}))
 
-	// File write: POST /bzz with a batch ID and a single file is split and
-	// stamped as POST /bytes is, then named in a manifest made with bee's
-	// manifest package and stored the same way (bzz_post.go); with ACT, the
-	// manifest's reference is encrypted as for POST /bytes. Bee gets
-	// directory uploads (Swarm-Collection, multipart/form-data), names bee
-	// refuses and headers it would refuse.
+	// File and directory write: POST /bzz with a batch ID and a single file
+	// is split and stamped as POST /bytes is, then named in a manifest made
+	// with bee's manifest package and stored the same way (bzz_post.go); a
+	// directory (Swarm-Collection, or a multipart/form-data body) has each
+	// of its files, from a tar or multipart body, split and named the same
+	// way (bzz_dir.go). With ACT, the manifest's reference is encrypted as
+	// for POST /bytes. Bee gets names it refuses for a single file and
+	// headers it would refuse.
 	handleAPI("POST /bzz", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		req, ok := api.inProcessBzzPost(r)
 		if !ok {
@@ -260,6 +262,10 @@ func (api *Api) newRouter() http.Handler {
 			return
 		}
 		handlers.CompressHandler(own(func(w http.ResponseWriter, r *http.Request) {
+			if req.dir {
+				api.bzzDirPostHandler(w, r, req)
+				return
+			}
 			api.bzzPostHandler(w, r, req)
 		})).ServeHTTP(w, r)
 	}))
