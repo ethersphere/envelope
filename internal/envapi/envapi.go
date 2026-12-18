@@ -86,6 +86,11 @@ type Api struct {
 
 	// gate ends stamping when the envelope stops; nil never closes.
 	gate *stampGate
+
+	// pushSlotsCh bounds the direct pushes running at once, across uploads
+	// (see pushSlots).
+	pushSlotsOnce sync.Once
+	pushSlotsCh   chan struct{}
 }
 
 // Flags registers the envelope's flags onto bee's start command.

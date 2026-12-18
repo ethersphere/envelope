@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -421,6 +422,112 @@ func TestBytesPostWaitsForPushes(t *testing.T) {
 	}
 	if m := chunks.maxRunning.Load(); m < 2 || m > pusher.ConcurrentPushes {
 		t.Fatalf("%d pushes at once, want between 2 and %d", m, pusher.ConcurrentPushes)
+	}
+}
+
+// TestBytesPostSharesPushLimit checks that uploads running at once share
+// one push limit: together they push at most as many chunks at once as bee's
+// pusher, and start no more goroutines for them, as bee's direct uploads
+// share the node's limit.
+func TestBytesPostSharesPushLimit(t *testing.T) {
+	e := newStampingEnv(t, usableBatch())
+	chunks := &slowChunks{}
+	beeSrv := httptest.NewServer(&fakeBee{})
+	t.Cleanup(beeSrv.Close)
+	beeURL, _ := url.Parse(beeSrv.URL)
+	envSrv := httptest.NewServer((&Api{beeURL: beeURL, chunks: chunks, stamping: e.stamping}).newRouter())
+	t.Cleanup(envSrv.Close)
+
+	const uploads = 3
+	base := runtime.NumGoroutine()
+	var peak atomic.Int64
+	stop := make(chan struct{})
+	sampled := make(chan struct{})
+	go func() {
+		defer close(sampled)
+		for {
+			if n := int64(runtime.NumGoroutine()); n > peak.Load() {
+				peak.Store(n)
+			}
+			select {
+			case <-stop:
+				return
+			case <-time.After(5 * time.Millisecond):
+			}
+		}
+	}()
+	var wg sync.WaitGroup
+	statuses := make([]int, uploads)
+	for i := range uploads {
+		wg.Go(func() {
+			// Each upload alone has more chunks than bee's pusher pushes at
+			// once.
+			data := make([]byte, 2*pusher.ConcurrentPushes*swarm.ChunkSize)
+			_, _ = rand.Read(data)
+			statuses[i], _, _ = postBytes(t, envSrv.URL+"/bytes", data, directUpload(e.batch.id, "Swarm-Redundancy-Level", "0"))
+		})
+	}
+	wg.Wait()
+	close(stop)
+	<-sampled
+
+	for i, status := range statuses {
+		if status != http.StatusCreated {
+			t.Fatalf("upload %d: got %d, want 201", i, status)
+		}
+	}
+	if m := chunks.maxRunning.Load(); m > pusher.ConcurrentPushes {
+		t.Fatalf("%d pushes at once over %d uploads, want at most %d", m, uploads, pusher.ConcurrentPushes)
+	}
+	// Each upload has a few dozen goroutines of its own (HTTP client and
+	// server, splitter); a push limit per upload would add
+	// uploads*ConcurrentPushes.
+	if extra, most := peak.Load()-int64(base), int64(pusher.ConcurrentPushes+50*uploads); extra > most {
+		t.Fatalf("%d goroutines over the start at the peak, want at most %d", extra, most)
+	}
+}
+
+// failWhenFull is a node service whose first push fails once every push
+// slot is taken; the others wait for the upload to stop them.
+type failWhenFull struct {
+	fakeChunks
+	running atomic.Int64
+	first   atomic.Bool
+}
+
+func (f *failWhenFull) Put(ctx context.Context, addr swarm.Address, data, stamp []byte) (*node.UploadReceipt, error) {
+	f.running.Add(1)
+	if f.first.CompareAndSwap(false, true) {
+		for f.running.Load() < pusher.ConcurrentPushes {
+			time.Sleep(time.Millisecond)
+		}
+		// Chunks are waiting for a slot now.
+		time.Sleep(50 * time.Millisecond)
+		return nil, &node.ChunkError{Code: node.ChunkErrorInternal, Err: errors.New("boom")}
+	}
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+// TestBytesPostFailsWithPushWhileWaiting checks that a push failing while
+// other chunks wait for a push slot gives the failed push's answer, as bee
+// does, not a split failure from a chunk that gave up waiting.
+func TestBytesPostFailsWithPushWhileWaiting(t *testing.T) {
+	e := newStampingEnv(t, usableBatch())
+	beeSrv := httptest.NewServer(&fakeBee{})
+	t.Cleanup(beeSrv.Close)
+	beeURL, _ := url.Parse(beeSrv.URL)
+	envSrv := httptest.NewServer((&Api{beeURL: beeURL, chunks: &failWhenFull{}, stamping: e.stamping}).newRouter())
+	t.Cleanup(envSrv.Close)
+	env := envSrv.URL
+	data := make([]byte, 2*pusher.ConcurrentPushes*swarm.ChunkSize)
+	_, _ = rand.Read(data)
+	status, _, body := postBytes(t, env+"/bytes", data, directUpload(e.batch.id, "Swarm-Redundancy-Level", "0"))
+	var got struct {
+		Message string `json:"message"`
+	}
+	if err := json.Unmarshal(body, &got); err != nil || status != http.StatusInternalServerError || got.Message != "done split failed" {
+		t.Fatalf("got %d %s, want 500 %q", status, body, "done split failed")
 	}
 }
 

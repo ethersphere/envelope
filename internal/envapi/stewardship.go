@@ -130,7 +130,7 @@ func (api *Api) stewardshipPutHandler(w http.ResponseWriter, r *http.Request, re
 // and returns once every push is over. With redundancy, the dispersed
 // replicas of each root the traversal meets are stamped and pushed too.
 func (api *Api) reupload(ctx context.Context, root swarm.Address, stamper postage.Stamper, rLevel redundancy.Level) error {
-	pushes := newPushPutter(ctx, api.chunks, stamper)
+	pushes := api.newPushPutter(ctx, stamper)
 	// bee walks the content with caching and reads the chunks it pushes
 	// without. The node's Get always caches (the SWIP leaves caching control
 	// for later), so here the pushed chunks are cached too.

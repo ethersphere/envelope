@@ -34,7 +34,7 @@ type upload struct {
 // error returned.
 func (api *Api) newUpload(ctx context.Context, stamper postage.Stamper, save func() error, stored, pin bool, tag uint64) (*upload, error) {
 	if !stored {
-		return &upload{splitPutter: newPushPutter(ctx, api.chunks, stamper), save: save}, nil
+		return &upload{splitPutter: api.newPushPutter(ctx, stamper), save: save}, nil
 	}
 	session, err := api.uploads.Upload(ctx, pin, tag)
 	if err != nil {

@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"strconv"
 	"sync"
+	"sync/atomic"
 
 	beeapi "github.com/ethersphere/bee/v2/pkg/api"
 	"github.com/ethersphere/bee/v2/pkg/file/pipeline/builder"
@@ -304,7 +305,7 @@ func (api *Api) openSplitUpload(w http.ResponseWriter, r *http.Request, req spli
 		}
 		up.putter = &storePutter{session: session, stamper: stamper}
 	} else {
-		up.putter = newPushPutter(r.Context(), api.chunks, stamper)
+		up.putter = api.newPushPutter(r.Context(), stamper)
 	}
 	return up, true
 }
@@ -385,6 +386,11 @@ func (p *storePutter) cleanup() { _ = p.session.Cleanup() }
 // and pushes it through the node's RPC service in the background, as bee's
 // direct upload session does. The first failed push stops the others.
 //
+// The pushes of every upload share the envelope's push slots: a chunk waits
+// for a slot before its goroutine starts, as bee's direct upload waits for
+// the node's, so the envelope runs at most pusher.ConcurrentPushes pushes
+// (and goroutines for them) however many uploads run.
+//
 // A chunk that comes again in the same upload, as repeated content makes, is
 // pushed only once. Each stamp of it has the same index and a later
 // timestamp, and a storer refuses a stamp older than the one it holds, so
@@ -392,17 +398,26 @@ func (p *storePutter) cleanup() { _ = p.session.Cleanup() }
 type pushPutter struct {
 	ctx     context.Context
 	eg      *errgroup.Group
+	slots   chan struct{}
 	chunks  node.RPCService
 	stamper postage.Stamper
+
+	// pushFailed is set when a push fails, before the group cancels ctx.
+	pushFailed atomic.Bool
 
 	mu   sync.Mutex
 	seen map[string]struct{}
 }
 
-func newPushPutter(ctx context.Context, chunks node.RPCService, stamper postage.Stamper) *pushPutter {
+func (api *Api) newPushPutter(ctx context.Context, stamper postage.Stamper) *pushPutter {
 	eg, ctx := errgroup.WithContext(ctx)
-	eg.SetLimit(pusher.ConcurrentPushes)
-	return &pushPutter{ctx: ctx, eg: eg, chunks: chunks, stamper: stamper, seen: make(map[string]struct{})}
+	return &pushPutter{ctx: ctx, eg: eg, slots: api.pushSlots(), chunks: api.chunks, stamper: stamper, seen: make(map[string]struct{})}
+}
+
+// pushSlots returns the envelope's push slots, shared by every upload.
+func (api *Api) pushSlots() chan struct{} {
+	api.pushSlotsOnce.Do(func() { api.pushSlotsCh = make(chan struct{}, pusher.ConcurrentPushes) })
+	return api.pushSlotsCh
 }
 
 func (p *pushPutter) Put(_ context.Context, ch swarm.Chunk) error {
@@ -444,8 +459,23 @@ func (p *pushPutter) start(ch swarm.Chunk, st *postage.Stamp) error {
 		return fmt.Errorf("marshal stamp: %w", err)
 	}
 	addr, data := ch.Address(), ch.Data()
+	select {
+	case p.slots <- struct{}{}:
+	case <-p.ctx.Done():
+		if !p.pushFailed.Load() {
+			// The request is over.
+			return context.Cause(p.ctx)
+		}
+		// A push failed, and done reports it with the status bee gives
+		// for it, so the split must not fail first. The chunk is stamped,
+		// so it still goes to the node, as every stamped chunk does; its
+		// push ends at once on the canceled ctx, freeing slots fast.
+		p.slots <- struct{}{}
+	}
 	p.eg.Go(func() error {
+		defer func() { <-p.slots }()
 		if _, err := p.chunks.Put(p.ctx, addr, data, b); err != nil {
+			p.pushFailed.Store(true)
 			return fmt.Errorf("push %s: %w", addr, err)
 		}
 		return nil
