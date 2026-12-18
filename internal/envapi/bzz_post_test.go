@@ -14,10 +14,14 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 
+	"github.com/ethersphere/bee/v2/pkg/accesscontrol"
 	"github.com/ethersphere/bee/v2/pkg/file/joiner"
 	"github.com/ethersphere/bee/v2/pkg/file/loadsave"
 	"github.com/ethersphere/bee/v2/pkg/file/pipeline"
@@ -28,6 +32,7 @@ import (
 	"github.com/ethersphere/bee/v2/pkg/node"
 	"github.com/ethersphere/bee/v2/pkg/pusher"
 	"github.com/ethersphere/bee/v2/pkg/storage"
+	"github.com/ethersphere/bee/v2/pkg/storer"
 	"github.com/ethersphere/bee/v2/pkg/swarm"
 )
 
@@ -341,8 +346,8 @@ func TestBzzPostV1(t *testing.T) {
 // TestBzzPostRouting checks which POST /bzz requests the envelope serves
 // itself and which go to bee: the single files whose upload headers POST
 // /bytes would serve, whose Swarm-Collection parses and whose name bee
-// accepts. Directories, ACT and requests bee refuses (a name longer than a
-// manifest path too) go to bee.
+// accepts. Directories, ACT without the node's access control and requests
+// bee refuses (a name longer than a manifest path too) go to bee.
 func TestBzzPostRouting(t *testing.T) {
 	e := newStampingEnv(t, usableBatch())
 	tests := []struct {
@@ -366,7 +371,7 @@ func TestBzzPostRouting(t *testing.T) {
 		{name: "name with a leading slash", query: "?name=/a.txt", header: directUpload(e.batch.id)},
 		{name: "longest name", query: "?name=" + strings.Repeat("a", mantaray.MaxPathLength), header: directUpload(e.batch.id), inProcess: true},
 		{name: "name too long", query: "?name=" + strings.Repeat("a", mantaray.MaxPathLength+1), header: directUpload(e.batch.id)},
-		{name: "act", header: directUpload(e.batch.id, "Swarm-Act", "true")},
+		{name: "act without access control", header: directUpload(e.batch.id, "Swarm-Act", "true")},
 		{name: "pin malformed", header: directUpload(e.batch.id, "Swarm-Pin", "x")},
 		{name: "level too high", header: directUpload(e.batch.id, "Swarm-Redundancy-Level", "5")},
 		{name: "no batch", header: map[string]string{"Swarm-Deferred-Upload": "false"}},
@@ -505,4 +510,153 @@ func TestNewUploadManifestLoadsNothing(t *testing.T) {
 	if _, err := (noManifestLoad{}).Get(context.Background(), swarm.ZeroAddress); !errors.Is(err, errManifestLoad) {
 		t.Fatalf("get = %v, want errManifestLoad", err)
 	}
+}
+
+// TestBzzPostFileACT checks that an ACT POST /bzz of a single file is
+// served in-process as bee serves it: the file and manifest are encrypted
+// even when not asked for (Swarm-Encryption-Forced says so), the manifest's
+// reference is encrypted for the node's key under a new history, which the
+// response names, the ETag is the encrypted reference, and a later upload
+// under that history keeps it. Both read back through an ACT GET /bzz with
+// the node's key.
+func TestBzzPostFileACT(t *testing.T) {
+	e := newStampingEnv(t, usableBatch())
+	chunks := newMemChunks()
+	access, key := newAccess(t)
+	env, bee := actEnv(t, e, chunks, access)
+
+	data := []byte("act file upload")
+	status, header, body := postBzz(t, env+"/bzz?name=a.txt", data, directUpload(e.batch.id, "Swarm-Act", "true", "Content-Type", "text/plain"))
+	ref := bzzReference(t, status, body)
+	if n := len(ref.Bytes()); n != 2*swarm.HashSize+16+1 {
+		t.Fatalf("reference of %d bytes, want an ACT reference of 81", n)
+	}
+	if header.Get("Swarm-Encryption-Forced") != "true" {
+		t.Errorf("Swarm-Encryption-Forced %q, want true", header.Get("Swarm-Encryption-Forced"))
+	}
+	if got, want := strings.Join(header.Values("Access-Control-Expose-Headers"), ", "), "Swarm-Tag, Swarm-Act-History-Address, Swarm-Encryption-Forced"; got != want {
+		t.Errorf("Access-Control-Expose-Headers %q, want %q", got, want)
+	}
+	if got, want := header.Get("ETag"), fmt.Sprintf("%q", ref); got != want {
+		t.Errorf("ETag %s, want the encrypted reference %s", got, want)
+	}
+	history, err := swarm.ParseHexAddress(header.Get("Swarm-Act-History-Address"))
+	if err != nil || len(history.Bytes()) != swarm.HashSize {
+		t.Fatalf("history address %q, want a 32-byte reference", header.Get("Swarm-Act-History-Address"))
+	}
+
+	data2 := []byte("second version")
+	status, header2, body := postBzz(t, env+"/bzz?name=b.txt", data2, directUpload(e.batch.id,
+		"Swarm-Act", "true", "Swarm-Encrypt", "true", "Swarm-Act-History-Address", history.String(), "Content-Type", "text/plain"))
+	ref2 := bzzReference(t, status, body)
+	if header2.Get("Swarm-Encryption-Forced") != "" {
+		t.Errorf("Swarm-Encryption-Forced %q on an encrypted upload, want none", header2.Get("Swarm-Encryption-Forced"))
+	}
+	if header2.Get("Swarm-Act-History-Address") != history.String() {
+		t.Errorf("history %s after an upload under %s, want it kept", header2.Get("Swarm-Act-History-Address"), history)
+	}
+
+	act := map[string]string{"Swarm-Act-Publisher": publisherHex(&key.PublicKey), "Swarm-Act-History-Address": history.String()}
+	for _, tc := range []struct {
+		ref        swarm.Address
+		name, data string
+	}{{ref, "a.txt", string(data)}, {ref2, "b.txt", string(data2)}} {
+		resp, got := bytesRequest(t, http.MethodGet, env+"/bzz/"+tc.ref.String()+"/", act)
+		if resp.StatusCode != http.StatusOK || string(got) != tc.data {
+			t.Fatalf("GET /bzz: status %d, %q, want 200 and %q", resp.StatusCode, got, tc.data)
+		}
+		if want := `inline; filename="` + tc.name + `"`; resp.Header.Get("Content-Disposition") != want {
+			t.Errorf("Content-Disposition %q, want %q", resp.Header.Get("Content-Disposition"), want)
+		}
+	}
+	if bee.method != "" {
+		t.Errorf("bee got %s %s, want everything in-process", bee.method, bee.path)
+	}
+}
+
+// TestBzzPostFileACTStored checks a deferred ACT POST /bzz of a single
+// file: the manifest, history and trie go into the node's upload store
+// under the upload's tag, and an upload under an unknown history fails with
+// bee's 500 and leaves nothing for the pusher.
+func TestBzzPostFileACTStored(t *testing.T) {
+	e := newStampingEnv(t, usableBatch())
+	db := &countingCleanups{DB: newUploadStore(t)}
+	access, key := newAccess(t)
+	bee := &fakeBee{}
+	beeSrv := httptest.NewServer(bee)
+	t.Cleanup(beeSrv.Close)
+	beeURL, _ := url.Parse(beeSrv.URL)
+	api := &Api{beeURL: beeURL, stamping: e.stamping, chunks: newMemChunks(), uploads: db, access: access}
+	srv := httptest.NewServer(api.newRouter())
+	t.Cleanup(srv.Close)
+	deferred := func(extra ...string) map[string]string {
+		h := map[string]string{"Swarm-Postage-Batch-Id": hex.EncodeToString(e.batch.id), "Swarm-Act": "true", "Swarm-Redundancy-Level": "0"}
+		for i := 0; i+1 < len(extra); i += 2 {
+			h[extra[i]] = extra[i+1]
+		}
+		return h
+	}
+
+	data := []byte("deferred act file")
+	status, header, body := postBzz(t, srv.URL+"/bzz?name=a.txt", data, deferred())
+	ref := bzzReference(t, status, body)
+	tag, err := strconv.ParseUint(header.Get("Swarm-Tag"), 10, 64)
+	if err != nil {
+		t.Fatalf("Swarm-Tag %q: %v", header.Get("Swarm-Tag"), err)
+	}
+	history, err := swarm.ParseHexAddress(header.Get("Swarm-Act-History-Address"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ls := loadsave.NewReadonly(db.ChunkStore(), discardPutter{}, redundancy.NONE)
+	plain, err := access.DownloadHandler(t.Context(), ls, ref, &key.PublicKey, history, accesscontrol.LatestTimestamp)
+	if err != nil {
+		t.Fatalf("decrypt from the upload store: %v", err)
+	}
+	name, _, got := readBzzFile(t, db.ChunkStore(), plain, redundancy.NONE)
+	if name != "a.txt" || string(got) != string(data) {
+		t.Errorf("read back %q %q, want a.txt %q", name, got, data)
+	}
+	if s, err := db.Session(tag); err != nil || s.Split <= 1 {
+		t.Errorf("tag %d: split %d (err %v), want the file, manifest and ACT chunks", tag, s.Split, err)
+	}
+
+	if n := db.cleanups.Load(); n != 0 {
+		t.Fatalf("%d sessions cleaned up after an upload that went through, want none", n)
+	}
+	status, _, body = postBzz(t, srv.URL+"/bzz?name=b.txt", []byte("unknown history"), deferred("Swarm-Act-History-Address", swarm.RandAddress(t).String()))
+	if want := fmt.Sprintf(`{"code":500,"message":%q}`, msgActUpload); status != http.StatusInternalServerError || strings.TrimSpace(string(body)) != want {
+		t.Errorf("unknown history: got %d %s, want %s", status, body, want)
+	}
+	if n := db.cleanups.Load(); n != 1 {
+		t.Errorf("%d sessions cleaned up after a failed ACT upload, want its own", n)
+	}
+	if bee.method != "" {
+		t.Errorf("bee got %s %s, want everything in-process", bee.method, bee.path)
+	}
+}
+
+// countingCleanups is the node's upload store, counting the cleanups of its
+// sessions: a cleaned-up session leaves nothing for the pusher.
+type countingCleanups struct {
+	*storer.DB
+	cleanups atomic.Int32
+}
+
+func (u *countingCleanups) Upload(ctx context.Context, pin bool, id uint64) (storer.PutterSession, error) {
+	s, err := u.DB.Upload(ctx, pin, id)
+	if err != nil {
+		return nil, err
+	}
+	return countingSession{PutterSession: s, cleanups: &u.cleanups}, nil
+}
+
+type countingSession struct {
+	storer.PutterSession
+	cleanups *atomic.Int32
+}
+
+func (s countingSession) Cleanup() error {
+	s.cleanups.Add(1)
+	return s.PutterSession.Cleanup()
 }

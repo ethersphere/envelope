@@ -249,9 +249,10 @@ func (api *Api) newRouter() http.Handler {
 
 	// File write: POST /bzz with a batch ID and a single file is split and
 	// stamped as POST /bytes is, then named in a manifest made with bee's
-	// manifest package and stored the same way (bzz_post.go). Bee gets
-	// directory uploads (Swarm-Collection, multipart/form-data), ACT,
-	// names bee refuses and headers it would refuse.
+	// manifest package and stored the same way (bzz_post.go); with ACT, the
+	// manifest's reference is encrypted as for POST /bytes. Bee gets
+	// directory uploads (Swarm-Collection, multipart/form-data), names bee
+	// refuses and headers it would refuse.
 	handleAPI("POST /bzz", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		req, ok := api.inProcessBzzPost(r)
 		if !ok {

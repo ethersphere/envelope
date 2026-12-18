@@ -17,6 +17,7 @@ import (
 
 	beeapi "github.com/ethersphere/bee/v2/pkg/api"
 	"github.com/ethersphere/bee/v2/pkg/file/pipeline/builder"
+	"github.com/ethersphere/bee/v2/pkg/file/redundancy"
 	"github.com/ethersphere/bee/v2/pkg/jsonhttp"
 	"github.com/ethersphere/bee/v2/pkg/manifest/mantaray"
 	"github.com/ethersphere/bee/v2/pkg/postage"
@@ -82,21 +83,39 @@ func (api *Api) inProcessBzzPost(r *http.Request) (bzzUpload, bool) {
 // direct or stored, and ends, as for POST /bytes (bytesPostHandler), with
 // the same deliberate difference: a push the node refuses because the batch
 // became unusable during the upload gets 422.
+//
+// An ACT upload encrypts the manifest's reference as bee's
+// actEncryptionHandler does, once the manifest is stored: the response
+// carries the encrypted reference, also as ETag, and the history address.
+// The history and access control trie chunks are stamped and stored or
+// pushed with the upload's own. If the encryption fails, the upload is
+// dropped, as bee drops it.
 func (api *Api) bzzPostHandler(w http.ResponseWriter, r *http.Request, req bzzUpload) {
+	if req.encryptForced {
+		w.Header().Set(beeapi.SwarmEncryptionForcedHeader, "true")
+	}
 	up, ok := api.openSplitUpload(w, r, req.splitUpload, "putter failed")
 	if !ok {
 		return
 	}
 
-	reference, fail := api.storeFile(r.Context(), r.Body, req, up.putter)
+	manifestReference, fail := api.storeFile(r.Context(), r.Body, req.encrypt, req.rLevel, req.contentType, req.name, up.putter)
+	var (
+		reference = manifestReference
+		history   swarm.Address
+		actErr    error
+	)
+	if fail == nil && req.act {
+		reference, history, actErr = api.actEncrypt(r.Context(), up.putter, manifestReference, req.history, req.rLevel)
+	}
 	// The upload ends before the answer, whatever it is, as in
 	// bytesPostHandler. Bee drops a failed upload (cleanupOnErrWriter) and
-	// ends one that went through.
+	// ends one that went through, at the manifest's reference.
 	var pushErr error
-	if fail != nil {
+	if fail != nil || actErr != nil {
 		up.putter.cleanup()
 	} else {
-		pushErr = up.putter.done(reference)
+		pushErr = up.putter.done(manifestReference)
 	}
 	_ = up.save()
 	if fail != nil {
@@ -105,20 +124,40 @@ func (api *Api) bzzPostHandler(w http.ResponseWriter, r *http.Request, req bzzUp
 		jsonhttp.Respond(w, fail.status, fail.msg)
 		return
 	}
+	if actErr != nil {
+		api.log().Debug("access control upload failed", "error", actErr)
+		api.log().Error(nil, "access control upload failed")
+		status, msg := actUploadError(actErr)
+		jsonhttp.Respond(w, status, msg)
+		return
+	}
 	if pushErr != nil {
-		api.log().Debug("done split failed", "reference", reference, "error", pushErr)
+		api.log().Debug("done split failed", "reference", manifestReference, "error", pushErr)
 		api.log().Error(nil, "done split failed")
 		status, msg := bytesPushError(pushErr)
 		jsonhttp.Respond(w, status, msg)
 		return
 	}
 	api.log().Debug("bzz uploaded", "reference", reference, "tag", up.tag, "pin", req.pin)
+	api.bzzCreated(w, req.splitUpload, up.tag, reference, history)
+}
 
-	if up.tag != 0 {
-		w.Header().Set(beeapi.SwarmTagHeader, strconv.FormatUint(up.tag, 10))
+// bzzCreated answers a POST /bzz that went through as bee does: 201 with the
+// reference, also as ETag, the tag of a stored upload, and for an ACT upload
+// the history address.
+func (api *Api) bzzCreated(w http.ResponseWriter, req splitUpload, tag uint64, reference, history swarm.Address) {
+	if tag != 0 {
+		w.Header().Set(beeapi.SwarmTagHeader, strconv.FormatUint(tag, 10))
 	}
 	w.Header().Set(beeapi.ETagHeader, fmt.Sprintf("%q", reference.String()))
 	w.Header().Set(beeapi.AccessControlExposeHeaders, beeapi.SwarmTagHeader)
+	if req.act {
+		w.Header().Set(beeapi.SwarmActHistoryAddressHeader, history.String())
+		w.Header().Add(beeapi.AccessControlExposeHeaders, beeapi.SwarmActHistoryAddressHeader)
+		if req.encryptForced {
+			w.Header().Add(beeapi.AccessControlExposeHeaders, beeapi.SwarmEncryptionForcedHeader)
+		}
+	}
 	jsonhttp.Created(w, struct {
 		Reference swarm.Address `json:"reference"`
 	}{Reference: reference})
@@ -138,8 +177,7 @@ type uploadFailure struct {
 // content type first when there is none, then makes a manifest with the
 // file under its name and the name as the index document, and stores the
 // manifest into putter too. It returns the manifest's reference.
-func (api *Api) storeFile(ctx context.Context, body io.Reader, req bzzUpload, putter splitPutter) (swarm.Address, *uploadFailure) {
-	contentType := req.contentType
+func (api *Api) storeFile(ctx context.Context, body io.Reader, encrypt bool, rLevel redundancy.Level, contentType, name string, putter splitPutter) (swarm.Address, *uploadFailure) {
 	if contentType == "" {
 		sniff := make([]byte, contentTypeSniffLen)
 		n, err := io.ReadFull(body, sniff)
@@ -151,7 +189,7 @@ func (api *Api) storeFile(ctx context.Context, body io.Reader, req bzzUpload, pu
 		body = io.MultiReader(bytes.NewReader(sniff), body)
 	}
 
-	file, err := builder.FeedPipeline(ctx, builder.NewPipelineBuilder(ctx, putter, req.encrypt, req.rLevel), body)
+	file, err := builder.FeedPipeline(ctx, builder.NewPipelineBuilder(ctx, putter, encrypt, rLevel), body)
 	if err != nil {
 		f := &uploadFailure{log: "file store failed", status: http.StatusInternalServerError, msg: "could not store file", err: err}
 		if errors.Is(err, postage.ErrBucketFull) {
@@ -162,12 +200,11 @@ func (api *Api) storeFile(ctx context.Context, body io.Reader, req bzzUpload, pu
 
 	// Bee names a file without a name by its reference. It checks that name
 	// as it checks the query's, but a reference never starts with a slash.
-	name := req.name
 	if name == "" {
 		name = file.String()
 	}
 
-	m, err := newUploadManifest(ctx, putter, req.encrypt, req.rLevel)
+	m, err := newUploadManifest(ctx, putter, encrypt, rLevel)
 	if err != nil {
 		f := &uploadFailure{log: "create manifest failed", status: http.StatusInternalServerError, err: err}
 		if errors.Is(err, errInvalidManifestType) {
@@ -186,7 +223,7 @@ func (api *Api) storeFile(ctx context.Context, body io.Reader, req bzzUpload, pu
 	if err := m.Add(ctx, name, file, metadata); err != nil {
 		return swarm.ZeroAddress, &uploadFailure{log: "adding file to manifest failed", status: http.StatusInternalServerError, msg: "add file failed", err: err}
 	}
-	api.log().Debug("info", "encrypt", req.encrypt, "file_name", name, "hash", file, "metadata", metadata)
+	api.log().Debug("info", "encrypt", encrypt, "file_name", name, "hash", file, "metadata", metadata)
 
 	reference, err := m.Store(ctx)
 	if err != nil {

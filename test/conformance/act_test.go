@@ -108,6 +108,34 @@ func TestACTBzz(t *testing.T) {
 	}
 }
 
+// TestACTBzzFile checks an ACT single-file POST /bzz as bee answers it: the
+// upload is encrypted even when not asked for, and says so; the reference
+// is an ACT one, also as ETag, with a new history; the file reads back
+// through GET /bzz with the node's key.
+func TestACTBzzFile(t *testing.T) {
+	t.Parallel()
+	base := target(t)
+	data := "act bzz file conformance"
+	ref, resp := upload(t, base.String(), "/bzz?name=a.txt", map[string]string{"Swarm-Act": "true", "Content-Type": "text/plain"}, data)
+	wantHeader(t, resp, "Swarm-Encryption-Forced", "true")
+	wantHeader(t, resp, "Etag", `"`+ref+`"`)
+	if got, want := strings.Join(resp.header.Values("Access-Control-Expose-Headers"), ", "), "Swarm-Tag, Swarm-Act-History-Address, Swarm-Encryption-Forced"; got != want {
+		t.Errorf("Access-Control-Expose-Headers %q, want %q", got, want)
+	}
+	if len(ref) != 2*(64+16+1) {
+		t.Fatalf("ACT reference %q: want 81 bytes", ref)
+	}
+	history := resp.header.Get("Swarm-Act-History-Address")
+	act := map[string]string{"Swarm-Act-Publisher": nodePublicKey(t), "Swarm-Act-History-Address": history}
+	for _, p := range []string{"/", "/a.txt"} {
+		got := do(t, base, request{path: "/bzz/" + ref + p, header: act})
+		if got.status != http.StatusOK || got.body != data {
+			t.Fatalf("GET /bzz%s with ACT: status %d, body %q; want 200, %q", p, got.status, got.body, data)
+		}
+		wantHeader(t, got, "Content-Type", "text/plain")
+	}
+}
+
 // TestACTBytesErrors checks bee's answers to ACT requests on /bytes that
 // fail, on a node without peers.
 func TestACTBytesErrors(t *testing.T) {
