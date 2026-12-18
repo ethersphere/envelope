@@ -301,7 +301,7 @@ func TestBytesGetProxied(t *testing.T) {
 		header map[string]string
 		noNode bool
 	}{
-		{"ens name", http.MethodGet, "/bytes/swarm.eth", nil, false},
+		{"ens name without a resolver", http.MethodGet, "/bytes/swarm.eth", nil, false},
 		{"short hex", http.MethodGet, "/bytes/aabb", nil, false},
 		{"33 bytes", http.MethodGet, "/bytes/" + ref + "aa", nil, false},
 		{"not hex", http.MethodGet, "/bytes/" + ref[:62] + "zz", nil, false},

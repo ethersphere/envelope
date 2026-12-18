@@ -71,12 +71,14 @@ func (api *Api) inProcessBzzGet(r *http.Request) (download, bool) {
 
 // inProcessDownload reports whether a GET or HEAD request for the data at
 // {address} is one the envelope serves itself, and returns it: a node to read
-// from, a hex reference of 32 or 64 bytes that isn't empty, and download
-// headers that all parse. With ACT headers (a publisher and a history
-// address) the reference is an encrypted one, of any length, which bee
-// checks only once it is decrypted; req.act is set. Bee gets everything
-// else: ENS names and CIDs, malformed or empty references, and headers bee
-// would refuse, so it gives its own answer to them.
+// from, a reference of 32 or 64 bytes that isn't empty, and download headers
+// that all parse. The reference is hex, or an ENS name or a CID, which is
+// resolved as bee resolves it (resolveName), once everything else is
+// checked. With ACT headers (a publisher and a history address) the
+// reference is an encrypted one, of any length, which bee checks only once
+// it is decrypted; req.act is set. Bee gets everything else: names that
+// don't resolve, malformed or empty references, and headers bee would
+// refuse, so it gives its own answer to them.
 func (api *Api) inProcessDownload(r *http.Request) (download, bool) {
 	if api.chunks == nil {
 		return download{}, false
@@ -84,24 +86,15 @@ func (api *Api) inProcessDownload(r *http.Request) (download, bool) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		return download{}, false
 	}
-	address, err := swarm.ParseHexAddress(r.PathValue("address"))
-	if err != nil {
-		return download{}, false
-	}
+	name := r.PathValue("address")
+	address, err := swarm.ParseHexAddress(name)
+	named := err != nil
 	act, ok := parseACTDownload(r)
 	if !ok {
 		return download{}, false
 	}
-	if act == nil {
-		if n := len(address.Bytes()); n != swarm.HashSize && n != 2*swarm.HashSize {
-			return download{}, false
-		}
-		if swarm.NewAddress(address.Bytes()[:swarm.HashSize]).IsEmpty() {
-			return download{}, false
-		}
-	}
 
-	req := download{address: address, rLevel: redundancy.DefaultDownloadLevel, act: act}
+	req := download{rLevel: redundancy.DefaultDownloadLevel, act: act}
 	header := func(name string) (string, bool) {
 		if _, present := r.Header[name]; !present {
 			return "", false
@@ -145,6 +138,21 @@ func (api *Api) inProcessDownload(r *http.Request) (download, bool) {
 	if !ok {
 		return download{}, false
 	}
+	// Resolved last, so a request bee would refuse anyway costs no ENS lookup.
+	if named {
+		if address, ok = api.resolveName(name); !ok {
+			return download{}, false
+		}
+	}
+	if act == nil {
+		if n := len(address.Bytes()); n != swarm.HashSize && n != 2*swarm.HashSize {
+			return download{}, false
+		}
+		if swarm.NewAddress(address.Bytes()[:swarm.HashSize]).IsEmpty() {
+			return download{}, false
+		}
+	}
+	req.address = address
 	return req, true
 }
 

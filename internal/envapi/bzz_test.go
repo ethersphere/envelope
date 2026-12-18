@@ -276,7 +276,7 @@ func TestBzzGetProxied(t *testing.T) {
 		header                   map[string]string
 		noNode                   bool
 	}{
-		{"ens name", http.MethodGet, "/bzz/swarm.eth/", "", nil, false},
+		{"ens name without a resolver", http.MethodGet, "/bzz/swarm.eth/", "", nil, false},
 		{"not hex", http.MethodGet, "/bzz/zz/", "", nil, false},
 		{"act", http.MethodGet, "/bzz/" + ref + "/", "", map[string]string{"Swarm-Act-Publisher": testPublisher, "Swarm-Act-History-Address": ref}, false},
 		{"bad level", http.MethodGet, "/bzz/" + ref + "/a.txt", "", map[string]string{"Swarm-Redundancy-Level": "9"}, false},

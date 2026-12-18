@@ -4,7 +4,8 @@
 
 // Package envapi is the envelope's HTTP API. It serves bee's whole API on
 // its own port: the routes it has ported (chunk, SOC and data reads and
-// uploads, ACT on /bytes, grantee lists, stewardship, tags, stamp signing, the stamp and batch reads and
+// uploads, downloads by ENS name or CID, ACT on /bytes, grantee lists,
+// stewardship, tags, stamp signing, the stamp and batch reads and
 // writes) in-process, with the embedded node's services and stamping state,
 // and every other request by forwarding it to bee's API unchanged.
 package envapi
@@ -13,6 +14,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	stdlog "log"
 	"net"
 	"net/http"
@@ -81,6 +83,9 @@ type Api struct {
 	// batches sends the batch transactions (buy, topup, dilute); nil
 	// without a node or a chain.
 	batches *batchWrites
+	// resolver resolves the ENS names and CIDs of downloads; nil when no
+	// node.
+	resolver nameResolver
 
 	corsAllowedOrigins []string // origins allowed to read the envelope's own routes
 
@@ -104,6 +109,8 @@ type Server struct {
 	mu   sync.Mutex
 	srv  *http.Server // nil until started
 	gate *stampGate   // the API's stamping, closed by Stop
+	// resolver is closed by Stop, once no request uses it; nil when no node.
+	resolver io.Closer
 
 	running atomic.Int64  // requests being handled
 	timeout time.Duration // for each stage of Stop; zero is shutdownTimeout
@@ -155,6 +162,7 @@ func (s *Server) stop(srv *http.Server) error {
 	err := srv.Shutdown(ctx)
 	s.gate.close()
 	if err == nil {
+		s.closeResolver()
 		return nil
 	}
 
@@ -164,10 +172,22 @@ func (s *Server) stop(srv *http.Server) error {
 	for s.running.Load() > 0 && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)
 	}
+	s.closeResolver()
 	if n := s.running.Load(); n > 0 {
 		return fmt.Errorf("envelope api shutdown: %w: %d requests still running", err, n)
 	}
 	return fmt.Errorf("envelope api shutdown: %w", err)
+}
+
+// closeResolver closes the name resolver's ENS connections. A request still
+// running after Stop's timeout fails to resolve a name, and goes to bee.
+func (s *Server) closeResolver() {
+	s.mu.Lock()
+	resolver := s.resolver
+	s.mu.Unlock()
+	if resolver != nil {
+		_ = resolver.Close()
+	}
 }
 
 // start performs the listen+serve and returns the bound address. It is the
@@ -211,6 +231,15 @@ func (s *Server) start(ctx context.Context, b *node.Bee, cfg *viper.Viper) (stri
 		api.stewardship = b.Stewardship
 		api.access = b.AccessControl
 		api.batches = newBatchWrites(b.Stamping)
+		resolver, err := newResolver(cfg, logger)
+		if err != nil {
+			_ = ln.Close()
+			return "", err
+		}
+		api.resolver = resolver
+		s.mu.Lock()
+		s.resolver = resolver
+		s.mu.Unlock()
 	}
 	router := api.newRouter()
 	srv := &http.Server{

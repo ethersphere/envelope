@@ -172,11 +172,12 @@ func (api *Api) newRouter() http.Handler {
 		chunkGet.ServeHTTP(w, r)
 	}))
 
-	// Data read: GET and HEAD /bytes/{address} for a hex reference are joined
+	// Data read: GET and HEAD /bytes/{address} for a hex reference, or an
+	// ENS name or a CID that resolves to one (resolve.go), are joined
 	// in-process with bee's joiner over the node's RPC service (bytes.go);
 	// an ACT reference is decrypted first with the node's access control
-	// (act.go). Bee gets the rest: ENS names and CIDs, malformed or empty
-	// references, and download headers it would refuse.
+	// (act.go). Bee gets the rest: names that don't resolve, malformed or
+	// empty references, and download headers it would refuse.
 	handleAPI("GET /bytes/{address}", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		req, ok := api.inProcessBytesGet(r)
 		if !ok {
@@ -189,8 +190,9 @@ func (api *Api) newRouter() http.Handler {
 	}))
 
 	// Website and collection read: GET and HEAD /bzz/{address}/{path} for a
-	// hex reference read the manifest, follow a feed manifest, look the path
-	// up and join the entry in-process, over the node's RPC service (bzz.go).
+	// reference (hex, or a name, as for /bytes) read the manifest, follow a
+	// feed manifest, look the path up and join the entry in-process, over
+	// the node's RPC service (bzz.go).
 	// Bee gets the rest, as for /bytes, and ACT downloads, which the
 	// envelope doesn't do on /bzz yet. /bzz/{address} without a trailing
 	// slash is bee's permanent redirect to the URL with one.
