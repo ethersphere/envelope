@@ -425,13 +425,29 @@ func TestBytesPostWaitsForPushes(t *testing.T) {
 	}
 }
 
+// heldChunks is a node service that holds every push until released. It
+// counts the pushes it holds: goroutines an upload spent on pushes.
+type heldChunks struct {
+	fakeChunks
+	release chan struct{}
+	held    atomic.Int64
+}
+
+func (c *heldChunks) Put(ctx context.Context, addr swarm.Address, data, stamp []byte) (*node.UploadReceipt, error) {
+	c.held.Add(1)
+	defer c.held.Add(-1)
+	<-c.release
+	return c.fakeChunks.Put(ctx, addr, data, stamp)
+}
+
 // TestBytesPostSharesPushLimit checks that uploads running at once share
-// one push limit: together they push at most as many chunks at once as bee's
-// pusher, and start no more goroutines for them, as bee's direct uploads
-// share the node's limit.
+// one push limit, as bee's direct uploads share the node's: with every push
+// held, the envelope has at most pusher.ConcurrentPushes pushes, and the
+// uploads wait in their splitters instead of starting goroutines for the
+// chunks that have no slot yet.
 func TestBytesPostSharesPushLimit(t *testing.T) {
 	e := newStampingEnv(t, usableBatch())
-	chunks := &slowChunks{}
+	chunks := &heldChunks{release: make(chan struct{})}
 	beeSrv := httptest.NewServer(&fakeBee{})
 	t.Cleanup(beeSrv.Close)
 	beeURL, _ := url.Parse(beeSrv.URL)
@@ -439,51 +455,47 @@ func TestBytesPostSharesPushLimit(t *testing.T) {
 	t.Cleanup(envSrv.Close)
 
 	const uploads = 3
+	// Each upload alone has more chunks than the limit.
+	const chunksEach = 2 * pusher.ConcurrentPushes
 	base := runtime.NumGoroutine()
-	var peak atomic.Int64
-	stop := make(chan struct{})
-	sampled := make(chan struct{})
-	go func() {
-		defer close(sampled)
-		for {
-			if n := int64(runtime.NumGoroutine()); n > peak.Load() {
-				peak.Store(n)
-			}
-			select {
-			case <-stop:
-				return
-			case <-time.After(5 * time.Millisecond):
-			}
-		}
-	}()
 	var wg sync.WaitGroup
 	statuses := make([]int, uploads)
 	for i := range uploads {
 		wg.Go(func() {
-			// Each upload alone has more chunks than bee's pusher pushes at
-			// once.
-			data := make([]byte, 2*pusher.ConcurrentPushes*swarm.ChunkSize)
+			data := make([]byte, chunksEach*swarm.ChunkSize)
 			_, _ = rand.Read(data)
 			statuses[i], _, _ = postBytes(t, envSrv.URL+"/bytes", data, directUpload(e.batch.id, "Swarm-Redundancy-Level", "0"))
 		})
 	}
+
+	// Wait until the uploads are stuck: the held pushes and the goroutines
+	// stop changing.
+	var held, goroutines int64
+	for stable, deadline := 0, time.Now().Add(10*time.Second); stable < 20 && time.Now().Before(deadline); {
+		time.Sleep(10 * time.Millisecond)
+		h, g := chunks.held.Load(), int64(runtime.NumGoroutine())
+		if h == held && g == goroutines {
+			stable++
+		} else {
+			stable, held, goroutines = 0, h, g
+		}
+	}
+	close(chunks.release)
 	wg.Wait()
-	close(stop)
-	<-sampled
 
 	for i, status := range statuses {
 		if status != http.StatusCreated {
 			t.Fatalf("upload %d: got %d, want 201", i, status)
 		}
 	}
-	if m := chunks.maxRunning.Load(); m > pusher.ConcurrentPushes {
-		t.Fatalf("%d pushes at once over %d uploads, want at most %d", m, uploads, pusher.ConcurrentPushes)
+	if held != pusher.ConcurrentPushes {
+		t.Fatalf("%d pushes held over %d uploads, want the limit, %d", held, uploads, pusher.ConcurrentPushes)
 	}
-	// Each upload has a few dozen goroutines of its own (HTTP client and
-	// server, splitter); a push limit per upload would add
-	// uploads*ConcurrentPushes.
-	if extra, most := peak.Load()-int64(base), int64(pusher.ConcurrentPushes+50*uploads); extra > most {
-		t.Fatalf("%d goroutines over the start at the peak, want at most %d", extra, most)
+	// Each upload has a few dozen goroutines of its own (HTTP, splitter).
+	// Goroutines started ahead of their slot would add the chunks that
+	// wait, about uploads*chunksEach-ConcurrentPushes.
+	if extra, most := goroutines-int64(base), int64(pusher.ConcurrentPushes+100*uploads); extra > most {
+		t.Fatalf("%d goroutines over the start while stuck, want at most %d", extra, most)
 	}
 }
 
