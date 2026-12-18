@@ -247,4 +247,16 @@ if [ "$target" = envelope ] && [ -n "$geth" ]; then
 		exit 1
 	fi
 	echo "the envelope served its in-process routes itself"
+
+	# Every bee route that stamps is served by the envelope, which stamps
+	# itself, so a request through the envelope must never reach bee's
+	# stamping. Bee's API logs this line when it stamps with the node key;
+	# in this run, its API only sees what the envelope forwards.
+	stamped='"msg"="api stamping with the node key"'
+	if grep -aq "$stamped" "$log"; then
+		echo "bee's API stamped requests the envelope forwarded (node log: $log):" >&2
+		grep -a "$stamped" "$log" | head -n 20 >&2
+		exit 1
+	fi
+	echo "no request through the envelope reached bee's stamping"
 fi

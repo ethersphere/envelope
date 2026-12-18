@@ -134,3 +134,18 @@ func TestStewardshipReupload(t *testing.T) {
 		t.Fatalf("PUT /stewardship: got %d %s, want 200 OK", resp.status, resp.body)
 	}
 }
+
+// TestStewardshipReuploadByCID checks PUT /stewardship/{address} with a CID
+// in place of the hex reference: bee resolves it and re-uploads the content
+// at the reference it holds.
+func TestStewardshipReuploadByCID(t *testing.T) {
+	t.Parallel()
+	base := target(t)
+	canPush(t, base.String())
+	ref, _ := upload(t, base.String(), "/bytes", nil, "conformance reupload by cid "+base.Host)
+	resp := do(t, base, request{method: http.MethodPut, path: "/stewardship/" + refCID(t, ref, swarmManifestCodec), header: map[string]string{"Swarm-Postage-Batch-Id": batch(t)}})
+	var e apiError
+	if err := json.Unmarshal([]byte(resp.body), &e); err != nil || resp.status != http.StatusOK || e.Code != http.StatusOK || e.Message != "OK" {
+		t.Fatalf("PUT /stewardship by CID: got %d %s, want 200 OK", resp.status, resp.body)
+	}
+}
