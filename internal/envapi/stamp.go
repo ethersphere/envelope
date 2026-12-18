@@ -27,6 +27,9 @@ const (
 	// msgDoneSplitFailed is bee's message when an upload fails as its
 	// upload session ends.
 	msgDoneSplitFailed = "done split failed"
+	// msgBatchNotFound is bee's message for a batch the node has no issuer
+	// for, or doesn't know.
+	msgBatchNotFound = "batch with id not found"
 	// msgBatchOverissued is bee's answer for a batch with a full bucket.
 	msgBatchOverissued = "batch is overissued"
 )
@@ -97,7 +100,7 @@ func stamperError(err error) (status int, msg string, ok bool) {
 	case errors.Is(err, errBatchUnusable), errors.Is(err, postage.ErrNotUsable):
 		return http.StatusUnprocessableEntity, msgBatchNotUsable, true
 	case errors.Is(err, postage.ErrNotFound):
-		return http.StatusNotFound, "batch with id not found", true
+		return http.StatusNotFound, msgBatchNotFound, true
 	}
 	return 0, "", false
 }

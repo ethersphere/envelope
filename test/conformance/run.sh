@@ -227,7 +227,7 @@ if [ "$target" = envelope ] && [ -n "$geth" ]; then
 	for route in \
 		"GET /bytes/" "HEAD /bytes/" "POST /bytes" \
 		"GET /bzz/" "POST /bzz" "POST /feeds/" \
-		"GET /chunks/" "POST /chunks" \
+		"GET /chunks/" "GET /chunks/stream" "POST /chunks" \
 		"POST /soc/" \
 		"GET /stamps" "PATCH /stamps/" "POST /stamps/" "GET /batches" \
 		"POST /envelope/" \

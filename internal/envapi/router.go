@@ -161,8 +161,25 @@ func (api *Api) newRouter() http.Handler {
 	// Chunk read: GET /chunks/{address} for a plain hex address is served
 	// in-process from the node's netstore. Everything else on this pattern
 	// goes to bee, which already handles it: HEAD (bee's local-only existence
-	// check), the websocket stream, CIDs and ENS names, invalid addresses, and
+	// check), CIDs and ENS names, invalid addresses, and
 	// requests that use ACT or Swarm-Cache.
+	// Chunk stream: a GET /chunks/stream websocket upgrade is served
+	// in-process (chunk_stream.go): downloads from the node's netstore,
+	// uploads stamped with the node's stamping state or the client's stamp
+	// and pushed through the node's RPC service. A download that skips the
+	// cache goes to bee on a stream of its own. Bee gets handshakes it
+	// refuses and streams that skip the cache by default.
+	handleAPI("GET /chunks/stream", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		req, ok := api.inProcessChunkStream(r)
+		if !ok {
+			proxy.ServeHTTP(w, r)
+			return
+		}
+		own(func(w http.ResponseWriter, r *http.Request) {
+			api.chunkStreamHandler(w, r, req)
+		}).ServeHTTP(w, r)
+	}))
+
 	chunkGet := own(api.chunkGetHandler)
 	handleAPI("GET /chunks/{address}", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !servedInProcess(r) {

@@ -4,7 +4,7 @@
 
 // Package envapi is the envelope's HTTP API. It serves bee's whole API on
 // its own port: the routes it has ported (chunk, SOC and data reads and
-// uploads, downloads by ENS name or CID, ACT on /bytes and /bzz downloads,
+// uploads, the chunk stream, downloads by ENS name or CID, ACT on /bytes and /bzz downloads,
 // feed manifests, grantee lists, stewardship, tags, stamp signing, the
 // stamp and batch reads and writes) in-process, with the embedded node's services and
 // stamping state, and every other request by forwarding it to bee's API
@@ -92,6 +92,9 @@ type Api struct {
 
 	// gate ends stamping when the envelope stops; nil never closes.
 	gate *stampGate
+	// streams ends the chunk streams when the envelope stops; nil never
+	// ends one.
+	streams *streamSet
 
 	// pushSlotsCh bounds the direct pushes running at once, across uploads
 	// (see pushSlots).
@@ -110,6 +113,8 @@ type Server struct {
 	mu   sync.Mutex
 	srv  *http.Server // nil until started
 	gate *stampGate   // the API's stamping, closed by Stop
+	// streams are the API's chunk streams, ended first by Stop.
+	streams *streamSet
 	// resolver is closed by Stop, once no request uses it; nil when no node.
 	resolver io.Closer
 
@@ -137,7 +142,9 @@ func (s *Server) Start(ctx context.Context, b *node.Bee, cfg *viper.Viper) error
 // saved its stamp issuers would not be counted, and the next start would
 // hand out its index again.
 //
-// Stop waits up to the timeout for the requests being served to finish, then
+// Stop ends the chunk streams (bee's "node shutting down" close frame) and
+// waits up to the timeout for them. It then waits up to the timeout for the
+// requests being served to finish, then
 // closes the stamp gate, so no stamp is issued once it returns. Requests
 // still running then have their connection closed, which also cancels their
 // context, and Stop waits up to the timeout again for their handlers to
@@ -158,6 +165,9 @@ func (s *Server) stop(srv *http.Server) error {
 	if timeout == 0 {
 		timeout = shutdownTimeout
 	}
+	// The server's shutdown doesn't wait for hijacked connections: end the
+	// chunk streams first, with bee's close frame.
+	s.streams.close(timeout)
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	err := srv.Shutdown(ctx)
@@ -216,6 +226,7 @@ func (s *Server) start(ctx context.Context, b *node.Bee, cfg *viper.Viper) (stri
 		beeURL:             beeURL,
 		corsAllowedOrigins: cfg.GetStringSlice(optionCORSAllowedOrigins),
 		gate:               &stampGate{},
+		streams:            newStreamSet(),
 	}
 	if b != nil {
 		delay := s.noPeerRetry
@@ -257,6 +268,7 @@ func (s *Server) start(ctx context.Context, b *node.Bee, cfg *viper.Viper) (stri
 	s.mu.Lock()
 	s.srv = srv
 	s.gate = api.gate
+	s.streams = api.streams
 	s.mu.Unlock()
 
 	// Also stop when ctx ends, for runs that stop without Stop.
