@@ -396,22 +396,25 @@ func (p *storePutter) cleanup() { _ = p.session.Cleanup() }
 // timestamp, and a storer refuses a stamp older than the one it holds, so
 // pushing every copy could send an older stamp after a newer one.
 type pushPutter struct {
-	ctx     context.Context
-	eg      *errgroup.Group
-	slots   chan struct{}
-	chunks  node.RPCService
-	stamper postage.Stamper
+	// ctx is the group's, which ends with the request or the first failed
+	// push; parent is the request's.
+	ctx, parent context.Context
+	eg          *errgroup.Group
+	slots       chan struct{}
+	chunks      node.RPCService
+	stamper     postage.Stamper
 
 	// pushFailed is set when a push fails, before the group cancels ctx.
+	// A push cut short by the request's end is not a failed push.
 	pushFailed atomic.Bool
 
 	mu   sync.Mutex
 	seen map[string]struct{}
 }
 
-func (api *Api) newPushPutter(ctx context.Context, stamper postage.Stamper) *pushPutter {
-	eg, ctx := errgroup.WithContext(ctx)
-	return &pushPutter{ctx: ctx, eg: eg, slots: api.pushSlots(), chunks: api.chunks, stamper: stamper, seen: make(map[string]struct{})}
+func (api *Api) newPushPutter(parent context.Context, stamper postage.Stamper) *pushPutter {
+	eg, ctx := errgroup.WithContext(parent)
+	return &pushPutter{ctx: ctx, parent: parent, eg: eg, slots: api.pushSlots(), chunks: api.chunks, stamper: stamper, seen: make(map[string]struct{})}
 }
 
 // pushSlots returns the envelope's push slots, shared by every upload.
@@ -423,6 +426,10 @@ func (api *Api) pushSlots() chan struct{} {
 func (p *pushPutter) Put(_ context.Context, ch swarm.Chunk) error {
 	if !p.first(ch.Address()) {
 		return nil
+	}
+	// No stamp for a chunk of a request that is over.
+	if err := p.over(); err != nil {
+		return err
 	}
 	st, err := stamp(p.stamper, ch)
 	if err != nil {
@@ -443,6 +450,15 @@ func (p *pushPutter) first(addr swarm.Address) bool {
 	return true
 }
 
+// over returns the cause when the request is over, and nil while it runs or
+// after a failed push, which done reports.
+func (p *pushPutter) over() error {
+	if p.ctx.Err() != nil && !p.pushFailed.Load() {
+		return context.Cause(p.ctx)
+	}
+	return nil
+}
+
 // push pushes ch with st in the background, as Put does once it has stamped
 // the chunk, unless ch was pushed before in this upload.
 func (p *pushPutter) push(ch swarm.Chunk, st *postage.Stamp) error {
@@ -459,6 +475,10 @@ func (p *pushPutter) start(ch swarm.Chunk, st *postage.Stamp) error {
 		return fmt.Errorf("marshal stamp: %w", err)
 	}
 	addr, data := ch.Address(), ch.Data()
+	// Checked first, as select picks a free slot as soon as a done ctx.
+	if err := p.over(); err != nil {
+		return err
+	}
 	slot := true
 	select {
 	case p.slots <- struct{}{}:
@@ -480,7 +500,9 @@ func (p *pushPutter) start(ch swarm.Chunk, st *postage.Stamp) error {
 			defer func() { <-p.slots }()
 		}
 		if _, err := p.chunks.Put(p.ctx, addr, data, b); err != nil {
-			p.pushFailed.Store(true)
+			if p.parent.Err() == nil {
+				p.pushFailed.Store(true)
+			}
 			return fmt.Errorf("push %s: %w", addr, err)
 		}
 		return nil

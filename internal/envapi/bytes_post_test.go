@@ -23,6 +23,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ethersphere/bee/v2/pkg/cac"
 	"github.com/ethersphere/bee/v2/pkg/file/joiner"
 	"github.com/ethersphere/bee/v2/pkg/file/pipeline/builder"
 	"github.com/ethersphere/bee/v2/pkg/file/redundancy"
@@ -673,5 +674,65 @@ func TestBytesPostFailedPushAnswersWhileSlotsHeld(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatalf("no answer after the push failed: the upload waits for slots the other upload holds (%d held)", chunks.held.Load())
+	}
+}
+
+// countingStamper issues well-formed stamps that no node would accept, and
+// counts them.
+type countingStamper struct {
+	n atomic.Int64
+}
+
+func (s *countingStamper) Stamp(_, _ swarm.Address) (*postage.Stamp, error) {
+	s.n.Add(1)
+	return postage.NewStamp(make([]byte, 32), make([]byte, 8), make([]byte, 8), make([]byte, 65)), nil
+}
+
+func (s *countingStamper) BatchId() []byte { return make([]byte, 32) }
+
+// untilDone is a node service whose pushes end only with their upload, and
+// that counts the pushes that ended.
+type untilDone struct {
+	fakeChunks
+	ended atomic.Int64
+}
+
+func (u *untilDone) Put(ctx context.Context, _ swarm.Address, _, _ []byte) (*node.UploadReceipt, error) {
+	<-ctx.Done()
+	u.ended.Add(1)
+	return nil, ctx.Err()
+}
+
+// TestPushPutterStopsWithRequest checks that a direct upload whose request
+// ended while pushes were running fails its next chunk at once, before
+// stamping it: the pushes the request's end cut short are not failed
+// pushes, after which an upload stamps and sends on every chunk it has left.
+func TestPushPutterStopsWithRequest(t *testing.T) {
+	chunks := &untilDone{}
+	stamper := &countingStamper{}
+	ctx, cancel := context.WithCancel(t.Context())
+	p := (&Api{chunks: chunks}).newPushPutter(ctx, stamper)
+	t.Cleanup(p.cleanup)
+	first, err := cac.New([]byte("first"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := cac.New([]byte("second"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Put(ctx, first); err != nil {
+		t.Fatalf("first chunk: %v", err)
+	}
+
+	cancel()
+	if err := waitFor(5*time.Second, func() bool { return chunks.ended.Load() == 1 }); err != nil {
+		t.Fatal("the push did not end with the request")
+	}
+	if err := p.Put(ctx, second); !errors.Is(err, context.Canceled) {
+		t.Fatalf("chunk after the request ended: got %v, want %v", err, context.Canceled)
+	}
+	if n := stamper.n.Load(); n != 1 {
+		t.Fatalf("%d stamps issued, want 1: none for the chunk after the request ended", n)
 	}
 }
