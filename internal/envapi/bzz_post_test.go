@@ -15,6 +15,7 @@ import (
 	"io"
 	"net/http"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/ethersphere/bee/v2/pkg/file/joiner"
@@ -23,6 +24,7 @@ import (
 	"github.com/ethersphere/bee/v2/pkg/file/pipeline/builder"
 	"github.com/ethersphere/bee/v2/pkg/file/redundancy"
 	"github.com/ethersphere/bee/v2/pkg/manifest"
+	"github.com/ethersphere/bee/v2/pkg/manifest/mantaray"
 	"github.com/ethersphere/bee/v2/pkg/node"
 	"github.com/ethersphere/bee/v2/pkg/pusher"
 	"github.com/ethersphere/bee/v2/pkg/storage"
@@ -339,7 +341,8 @@ func TestBzzPostV1(t *testing.T) {
 // TestBzzPostRouting checks which POST /bzz requests the envelope serves
 // itself and which go to bee: the single files whose upload headers POST
 // /bytes would serve, whose Swarm-Collection parses and whose name bee
-// accepts. Directories, ACT and requests bee refuses go to bee.
+// accepts. Directories, ACT and requests bee refuses (a name longer than a
+// manifest path too) go to bee.
 func TestBzzPostRouting(t *testing.T) {
 	e := newStampingEnv(t, usableBatch())
 	tests := []struct {
@@ -361,6 +364,8 @@ func TestBzzPostRouting(t *testing.T) {
 		{name: "multipart", header: directUpload(e.batch.id, "Content-Type", "multipart/form-data; boundary=x")},
 		{name: "multipart, blank around", header: directUpload(e.batch.id, "Content-Type", "  Multipart/Form-Data; boundary=x ")},
 		{name: "name with a leading slash", query: "?name=/a.txt", header: directUpload(e.batch.id)},
+		{name: "longest name", query: "?name=" + strings.Repeat("a", mantaray.MaxPathLength), header: directUpload(e.batch.id), inProcess: true},
+		{name: "name too long", query: "?name=" + strings.Repeat("a", mantaray.MaxPathLength+1), header: directUpload(e.batch.id)},
 		{name: "act", header: directUpload(e.batch.id, "Swarm-Act", "true")},
 		{name: "pin malformed", header: directUpload(e.batch.id, "Swarm-Pin", "x")},
 		{name: "level too high", header: directUpload(e.batch.id, "Swarm-Redundancy-Level", "5")},

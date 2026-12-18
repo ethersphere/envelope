@@ -18,6 +18,7 @@ import (
 	beeapi "github.com/ethersphere/bee/v2/pkg/api"
 	"github.com/ethersphere/bee/v2/pkg/file/pipeline/builder"
 	"github.com/ethersphere/bee/v2/pkg/jsonhttp"
+	"github.com/ethersphere/bee/v2/pkg/manifest/mantaray"
 	"github.com/ethersphere/bee/v2/pkg/postage"
 	"github.com/ethersphere/bee/v2/pkg/swarm"
 )
@@ -48,8 +49,9 @@ type bzzUpload struct {
 // reads must allow it (see inProcessSplitUpload), Swarm-Collection must
 // parse, and it must be a single file, not a directory (Swarm-Collection
 // true, or a multipart/form-data body), with a name query parameter bee
-// accepts. Bee gets everything else, so it gives its own answer to it. Only
-// the headers and query are read; the body is left for whoever serves it.
+// accepts: no leading slash, and no longer than a manifest path. Bee gets
+// everything else, so it gives its own answer to it. Only the headers and
+// query are read; the body is left for whoever serves it.
 func (api *Api) inProcessBzzPost(r *http.Request) (bzzUpload, bool) {
 	up, ok := api.inProcessSplitUpload(r)
 	if !ok {
@@ -64,9 +66,10 @@ func (api *Api) inProcessBzzPost(r *http.Request) (bzzUpload, bool) {
 	if collection || err == nil && mt == multipartFormData {
 		return bzzUpload{}, false
 	}
-	// Bee refuses a name that starts with a slash.
+	// Bee refuses a name that starts with a slash, and one longer than a
+	// manifest path may be, before it reads the body.
 	name := r.URL.Query().Get("name")
-	if strings.HasPrefix(name, "/") {
+	if strings.HasPrefix(name, "/") || len(name) > mantaray.MaxPathLength {
 		return bzzUpload{}, false
 	}
 	return bzzUpload{splitUpload: up, contentType: contentType, name: name}, true
