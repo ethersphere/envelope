@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/ethersphere/bee/v2/pkg/cac"
@@ -56,11 +57,18 @@ func (f testFeed) path() string {
 // (a v2 update), and returns the wrapped chunk and the SOC's signature.
 func (f testFeed) update(t *testing.T, base string, index uint64, payload string) (swarm.Chunk, string) {
 	t.Helper()
-	id, err := feeds.Id(f.topic, sequence.NewIndex(index))
+	wrapped, err := cac.New([]byte(payload))
 	if err != nil {
 		t.Fatal(err)
 	}
-	wrapped, err := cac.New([]byte(payload))
+	return wrapped, f.updateWrapping(t, base, index, wrapped)
+}
+
+// updateWrapping uploads update index of the feed, a SOC wrapping the chunk
+// wrapped (a v2 update), and returns the SOC's signature.
+func (f testFeed) updateWrapping(t *testing.T, base string, index uint64, wrapped swarm.Chunk) string {
+	t.Helper()
+	id, err := feeds.Id(f.topic, sequence.NewIndex(index))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,7 +82,7 @@ func (f testFeed) update(t *testing.T, base string, index uint64, payload string
 	}
 	sig := hex.EncodeToString(s.Signature())
 	upload(t, base, "/soc/"+f.owner+"/"+hex.EncodeToString(id)+"?sig="+sig, nil, string(wrapped.Data()))
-	return wrapped, sig
+	return sig
 }
 
 // TestFeedLookup checks GET /feeds/{owner}/{topic} on a sequence feed: the
@@ -140,5 +148,63 @@ func TestFeedLookupErrors(t *testing.T) {
 			t.Parallel()
 			wantStatusMessage(t, do(t, base, request{path: tc.path}), tc.status, tc.message)
 		})
+	}
+}
+
+// TestFeedManifestPost checks POST /feeds/{owner}/{topic}: the reference
+// bee's own test expects for its owner and topic, with no Swarm-Tag and no
+// ETag, as bee answers. Then a website behind a feed: a file uploaded with
+// POST /bzz, a feed update wrapping its manifest's root chunk, and the feed
+// manifest POST /feeds makes for that feed, which GET /bzz follows to the
+// file, with bee's feed headers.
+func TestFeedManifestPost(t *testing.T) {
+	t.Parallel()
+	base := target(t)
+	ref, resp := upload(t, base.String(), "/feeds/8d3766440f0d7b949a5e32995d09619a7f86e632/aabbcc", nil, "")
+	if want := "891a1d1c8436c792d02fc2e8883fef7ab387eaeaacd25aa9f518be7be7856d54"; ref != want {
+		t.Fatalf("reference = %s, want %s (bee's TestFeed_Post)", ref, want)
+	}
+	wantHeader(t, resp, "Swarm-Tag", "")
+	wantHeader(t, resp, "Etag", "")
+
+	site, _ := upload(t, base.String(), "/bzz?name=a.txt", map[string]string{"Content-Type": "text/plain"}, bzzFileBody)
+	root := do(t, base, request{path: "/chunks/" + site})
+	if root.status != http.StatusOK {
+		t.Fatalf("GET /chunks/%s: status %d", site, root.status)
+	}
+	wrapped, err := cac.NewWithDataSpan([]byte(root.body))
+	if err != nil || wrapped.Address().String() != site {
+		t.Fatalf("root chunk of %s: %v, address %v", site, err, wrapped)
+	}
+	f := newTestFeed(t)
+	f.updateWrapping(t, base.String(), 0, wrapped)
+	feedRef, _ := upload(t, base.String(), f.path(), nil, "")
+
+	got := do(t, base, request{path: "/bzz/" + feedRef + "/"})
+	if got.status != http.StatusOK || got.body != bzzFileBody {
+		t.Fatalf("GET /bzz/<feed manifest>/: status %d, body %q; want 200, %q", got.status, got.body, bzzFileBody)
+	}
+	wantHeader(t, got, "Swarm-Feed-Index", "0000000000000000")
+	wantHeader(t, got, "Swarm-Feed-Resolved-Version", "v2")
+}
+
+// TestFeedManifestPostErrors checks bee's answers to POST /feeds requests it
+// refuses before uploading: an unknown batch, and a body declared over a
+// chunk with its span.
+func TestFeedManifestPostErrors(t *testing.T) {
+	t.Parallel()
+	base := target(t)
+	f := newTestFeed(t)
+	unknown := do(t, base, request{method: http.MethodPost, path: f.path(), header: map[string]string{
+		"Swarm-Postage-Batch-Id": "cc" + strings.Repeat("00", 31),
+	}})
+	if unknown.status != http.StatusNotFound || strings.TrimSpace(unknown.body) != `{"code":404,"message":"batch with id not found"}` {
+		t.Errorf("unknown batch: status %d, body %q; want 404 batch with id not found", unknown.status, unknown.body)
+	}
+	big := do(t, base, request{method: http.MethodPost, path: f.path(), header: map[string]string{
+		"Swarm-Postage-Batch-Id": "cc" + strings.Repeat("00", 31),
+	}, body: strings.Repeat("x", swarm.ChunkWithSpanSize+1)})
+	if big.status != http.StatusRequestEntityTooLarge {
+		t.Errorf("body over the limit: status %d, body %q; want 413", big.status, big.body)
 	}
 }

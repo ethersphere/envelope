@@ -599,6 +599,7 @@ var beeFuncs = []struct {
 	{"pkg/api/bzz.go", "downloadHandler", "serveJoined (bytes.go)", "602c28444fb5f47a"},
 	{"pkg/api/chunk.go", "chunkUploadHandler", "chunkPostHandler (router.go), storeChunk (chunk_stored.go)", "762b05b193cea5ce"},
 	{"pkg/api/chunk.go", "chunkGetHandler", "chunkGetHandler (router.go)", "d6434f12e6e3bedd"},
+	{"pkg/api/feed.go", "feedPostHandler", "feedPostHandler (feeds.go)", "3690262bf52340ee"},
 	{"pkg/api/soc.go", "socUploadHandler", "socPostHandler (soc.go)", "c6d9d5f36a4c7b1d"},
 	{"pkg/api/pss.go", "pssPostHandler", "pssSendHandler (pss.go)", "7fa458365782020a"},
 	{"pkg/api/pin.go", "pinRootHash", "pinHandler (pins.go)", "f524f93f2306a73d"},

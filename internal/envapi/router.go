@@ -270,6 +270,24 @@ func (api *Api) newRouter() http.Handler {
 		})).ServeHTTP(w, r)
 	}))
 
+	// Feed manifest write: POST /feeds/{owner}/{topic} with a batch ID makes
+	// the manifest of the owner's sequence feed of the topic with bee's
+	// manifest package, stamps it with the node's stamping state and pushes
+	// or stores it as POST /bytes does; with ACT, the manifest and its
+	// reference are encrypted (feeds.go). Bee gets owners, topics and
+	// headers it would refuse, and bodies declared over its limit. GET
+	// (feed lookup) goes to bee.
+	handleAPI("POST /feeds/{owner}/{topic}", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		req, ok := api.inProcessFeedPost(r)
+		if !ok {
+			proxy.ServeHTTP(w, r)
+			return
+		}
+		handlers.CompressHandler(own(func(w http.ResponseWriter, r *http.Request) {
+			api.feedPostHandler(w, r, req)
+		})).ServeHTTP(w, r)
+	}))
+
 	// SOC write: POST /soc/{owner}/{id} with a caller's stamp or a batch ID
 	// and a validly signed chunk is served in-process the same way: a direct
 	// upload is pushed, a deferred or pinned one is put in the upload store.
