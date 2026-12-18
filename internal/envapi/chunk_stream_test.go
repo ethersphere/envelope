@@ -34,7 +34,7 @@ import (
 
 // streamEnv starts the envelope with chunks and the stamping state of e, in
 // front of bee, and returns its URL.
-func streamEnv(t *testing.T, e *stampingEnv, chunks node.RPCService, bee http.Handler) (string, *Api) {
+func streamEnv(t *testing.T, e *stampingEnv, chunks node.Chunks, bee http.Handler) (string, *Api) {
 	t.Helper()
 	beeSrv := httptest.NewServer(bee)
 	t.Cleanup(beeSrv.Close)
@@ -375,7 +375,7 @@ func TestChunkStreamRouting(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			bee := &fakeBee{}
-			var chunks node.RPCService = &fakeChunks{}
+			var chunks node.Chunks = &fakeChunks{}
 			if tc.noNode {
 				chunks = nil
 			}

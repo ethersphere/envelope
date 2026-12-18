@@ -254,7 +254,7 @@ func (api *Api) serveJoined(w http.ResponseWriter, r *http.Request, req download
 // from the local store or, if a chunk isn't there, from the network. Chunks
 // fetched from the network are kept in the node's cache.
 type rpcChunkGetter struct {
-	rpc node.RPCService
+	rpc node.Chunks
 }
 
 func (g rpcChunkGetter) Get(ctx context.Context, addr swarm.Address) (swarm.Chunk, error) {

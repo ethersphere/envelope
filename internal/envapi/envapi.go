@@ -56,11 +56,11 @@ const (
 
 type Api struct {
 	logger log.Logger
-	beeURL *url.URL        // base URL of the bee API that proxied routes forward to
-	chunks node.RPCService // in-process access to the node's netstore; nil when no node
+	beeURL *url.URL    // base URL of the bee API that proxied routes forward to
+	chunks node.Chunks // in-process access to the node's netstore; nil when no node
 	// rpc is the node's RPC service without the wait for peers, for PSS
 	// sends, which bee fails at once without peers; nil when no node.
-	rpc node.RPCService
+	rpc node.Chunks
 	// overlay is the node's overlay address, to tell its own receipts.
 	overlay swarm.Address
 	// stabilized reports whether the node is past its startup warmup.
@@ -233,8 +233,8 @@ func (s *Server) start(ctx context.Context, b *node.Bee, cfg *viper.Viper) (stri
 		if delay == 0 {
 			delay = noPeerRetryDelay
 		}
-		api.chunks = waitForPeers{RPCService: b.RPCService, delay: delay}
-		api.rpc = b.RPCService
+		api.chunks = waitForPeers{Chunks: b.Chunks, delay: delay}
+		api.rpc = b.Chunks
 		api.overlay = b.Overlay
 		api.stabilized = b.Stabilized
 		api.stamping = b.Stamping
@@ -300,7 +300,7 @@ func checkSeams(b *node.Bee) error {
 		name string
 		nil  bool
 	}{
-		{"RPCService", b.RPCService == nil},
+		{"Chunks", b.Chunks == nil},
 		{"Overlay", b.Overlay.IsZero()},
 		{"Stabilized", b.Stabilized == nil},
 		{"Stamping", b.Stamping == nil},

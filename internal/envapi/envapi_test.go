@@ -264,7 +264,7 @@ func TestStopEndsLongUploads(t *testing.T) {
 	cfg.Set(optionBeeAPIAddr, "127.0.0.1:1") // nothing is proxied
 	s := &Server{timeout: 200 * time.Millisecond}
 	b := &node.Bee{
-		RPCService:    chunks,
+		Chunks:        chunks,
 		Overlay:       swarm.RandAddress(t),
 		Stabilized:    func() bool { return true },
 		Stamping:      e.stamping,
@@ -406,7 +406,7 @@ func TestStopEndsLongRequests(t *testing.T) {
 func TestStartNeedsSeams(t *testing.T) {
 	full := func() *node.Bee {
 		return &node.Bee{
-			RPCService:    &fakeChunks{},
+			Chunks:        &fakeChunks{},
 			Overlay:       swarm.RandAddress(t),
 			Stabilized:    func() bool { return true },
 			Stamping:      &node.Stamping{},
@@ -420,7 +420,7 @@ func TestStartNeedsSeams(t *testing.T) {
 		name  string
 		unset func(*node.Bee)
 	}{
-		{"RPCService", func(b *node.Bee) { b.RPCService = nil }},
+		{"Chunks", func(b *node.Bee) { b.Chunks = nil }},
 		{"Overlay", func(b *node.Bee) { b.Overlay = swarm.ZeroAddress }},
 		{"Stabilized", func(b *node.Bee) { b.Stabilized = nil }},
 		{"Stamping", func(b *node.Bee) { b.Stamping = nil }},

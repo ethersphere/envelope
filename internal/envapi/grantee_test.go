@@ -30,7 +30,7 @@ import (
 // granteeEnv starts the envelope with the node's stamping state, a node
 // service, access control and, if not nil, an upload store, in front of a
 // fake bee.
-func granteeEnv(t *testing.T, st *stampingEnv, chunks node.RPCService, access *node.AccessControl, uploads *storer.DB) (string, *fakeBee) {
+func granteeEnv(t *testing.T, st *stampingEnv, chunks node.Chunks, access *node.AccessControl, uploads *storer.DB) (string, *fakeBee) {
 	t.Helper()
 	bee := &fakeBee{}
 	beeSrv := httptest.NewServer(bee)

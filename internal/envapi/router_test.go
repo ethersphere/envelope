@@ -348,7 +348,7 @@ func TestBeeAPIURL(t *testing.T) {
 	}
 }
 
-// fakeChunks stands in for the node's RPCService.
+// fakeChunks stands in for the node's Chunks.
 type fakeChunks struct {
 	chunks map[string][]byte
 	err    error

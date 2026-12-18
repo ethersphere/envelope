@@ -24,7 +24,7 @@ import (
 	"github.com/ethersphere/bee/v2/pkg/topology"
 )
 
-// chunkStore stands in for the node's RPCService on the download path: it
+// chunkStore stands in for the node's Chunks on the download path: it
 // serves the chunks of the files split into it and records how they were
 // asked for. The joiner fetches concurrently, hence the lock.
 type chunkStore struct {
@@ -88,7 +88,7 @@ func testData(n int) []byte {
 
 // newBytesEnv serves the envelope router over store, with a bee that fails
 // the test if anything reaches it.
-func newBytesEnv(t *testing.T, store node.RPCService) string {
+func newBytesEnv(t *testing.T, store node.Chunks) string {
 	t.Helper()
 	bee := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		t.Errorf("bee api called: %s %s", r.Method, r.URL.Path)

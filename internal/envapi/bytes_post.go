@@ -401,7 +401,7 @@ type pushPutter struct {
 	ctx, parent context.Context
 	eg          *errgroup.Group
 	slots       chan struct{}
-	chunks      node.RPCService
+	chunks      node.Chunks
 	stamper     postage.Stamper
 
 	// pushFailed is set when a push fails, before the group cancels ctx.

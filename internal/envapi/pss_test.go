@@ -44,7 +44,7 @@ func (s selfChunks) Put(ctx context.Context, addr swarm.Address, data, stamp []b
 // pssEnv starts the envelope with the node's stamping state and a node
 // service, in front of a fake bee. rpc is the service PSS pushes through;
 // the uploads' service, if any, waits a long time for peers.
-func pssEnv(t *testing.T, st *node.Stamping, rpc node.RPCService, overlay swarm.Address, stabilized ...bool) (string, *fakeBee) {
+func pssEnv(t *testing.T, st *node.Stamping, rpc node.Chunks, overlay swarm.Address, stabilized ...bool) (string, *fakeBee) {
 	t.Helper()
 	bee := &fakeBee{}
 	beeSrv := httptest.NewServer(bee)
@@ -54,7 +54,7 @@ func pssEnv(t *testing.T, st *node.Stamping, rpc node.RPCService, overlay swarm.
 	api := &Api{beeURL: beeURL, stamping: st, overlay: overlay, gate: &stampGate{}, stabilized: func() bool { return stable }}
 	if rpc != nil {
 		api.rpc = rpc
-		api.chunks = waitForPeers{RPCService: rpc, delay: time.Hour}
+		api.chunks = waitForPeers{Chunks: rpc, delay: time.Hour}
 	}
 	env := httptest.NewServer(api.newRouter())
 	t.Cleanup(env.Close)
@@ -146,7 +146,7 @@ func TestPSSSendErrors(t *testing.T) {
 		name   string
 		batch  testBatch
 		id     string // batch ID to send; "" is the env's batch
-		rpc    func(*fakeChunks) node.RPCService
+		rpc    func(*fakeChunks) node.Chunks
 		warmup bool // the node is still in its startup warmup
 		body   string
 		status int
@@ -155,16 +155,16 @@ func TestPSSSendErrors(t *testing.T) {
 		{name: "unknown batch", batch: usableBatch(), id: unknown, status: http.StatusBadRequest, msg: "batch not found"},
 		{name: "batch too new", batch: tooNew, status: http.StatusBadRequest, msg: "batch not usable yet"},
 		{name: "message too long", batch: usableBatch(), body: strings.Repeat("x", pss.MaxPayloadSize+1), status: http.StatusInternalServerError, msg: msgPSSSendFailed},
-		{name: "push fails", batch: usableBatch(), rpc: func(c *fakeChunks) node.RPCService {
+		{name: "push fails", batch: usableBatch(), rpc: func(c *fakeChunks) node.Chunks {
 			c.uploadErr = errors.New("push")
 			return c
 		}, status: http.StatusInternalServerError, msg: msgPSSSendFailed},
-		{name: "no peers", batch: usableBatch(), rpc: func(c *fakeChunks) node.RPCService {
+		{name: "no peers", batch: usableBatch(), rpc: func(c *fakeChunks) node.Chunks {
 			c.uploadErr = &node.ChunkError{Code: node.ChunkErrorUnavailable, Err: topology.ErrNotFound}
 			return c
 		}, status: http.StatusInternalServerError, msg: msgPSSSendFailed},
 		{name: "warmup", batch: usableBatch(), warmup: true, status: http.StatusInternalServerError, msg: msgPSSSendFailed},
-		{name: "node is the closest", batch: usableBatch(), rpc: func(c *fakeChunks) node.RPCService {
+		{name: "node is the closest", batch: usableBatch(), rpc: func(c *fakeChunks) node.Chunks {
 			return selfChunks{fakeChunks: c, overlay: overlay}
 		}, status: http.StatusInternalServerError, msg: msgPSSSendFailed},
 	} {
@@ -172,7 +172,7 @@ func TestPSSSendErrors(t *testing.T) {
 			t.Parallel()
 			e := newStampingEnv(t, tc.batch)
 			chunks := &fakeChunks{}
-			var rpc node.RPCService = chunks
+			var rpc node.Chunks = chunks
 			if tc.rpc != nil {
 				rpc = tc.rpc(chunks)
 			}

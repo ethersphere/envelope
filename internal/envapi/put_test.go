@@ -25,7 +25,7 @@ import (
 
 // noPeersFirst is a node service whose Put has no peer for the first calls.
 type noPeersFirst struct {
-	node.RPCService
+	node.Chunks
 	noPeers int
 	err     error // what Put answers once there are peers
 	calls   int
@@ -54,7 +54,7 @@ func TestWaitForPeers(t *testing.T) {
 	t.Run("peers come", func(t *testing.T) {
 		t.Parallel()
 		n := &noPeersFirst{noPeers: 3}
-		receipt, err := waitForPeers{RPCService: n, delay: time.Millisecond}.Put(t.Context(), addr, nil, nil)
+		receipt, err := waitForPeers{Chunks: n, delay: time.Millisecond}.Put(t.Context(), addr, nil, nil)
 		if err != nil || receipt == nil || n.calls != 4 {
 			t.Fatalf("got %v, %v after %d calls; want a receipt after 4", receipt, err, n.calls)
 		}
@@ -63,7 +63,7 @@ func TestWaitForPeers(t *testing.T) {
 	t.Run("other errors at once", func(t *testing.T) {
 		t.Parallel()
 		n := &noPeersFirst{err: errOther}
-		_, err := waitForPeers{RPCService: n, delay: time.Millisecond}.Put(t.Context(), addr, nil, nil)
+		_, err := waitForPeers{Chunks: n, delay: time.Millisecond}.Put(t.Context(), addr, nil, nil)
 		if !errors.Is(err, pusher.ErrCouldNotSync) || n.calls != 1 {
 			t.Fatalf("got %v after %d calls; want the error after 1", err, n.calls)
 		}
@@ -74,7 +74,7 @@ func TestWaitForPeers(t *testing.T) {
 		n := &noPeersFirst{noPeers: 1 << 30}
 		ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
 		defer cancel()
-		_, err := waitForPeers{RPCService: n, delay: time.Millisecond}.Put(ctx, addr, nil, nil)
+		_, err := waitForPeers{Chunks: n, delay: time.Millisecond}.Put(ctx, addr, nil, nil)
 		if !errors.Is(err, context.DeadlineExceeded) || n.calls < 2 {
 			t.Fatalf("got %v after %d calls; want the deadline after more than one", err, n.calls)
 		}
@@ -138,7 +138,7 @@ func TestStartWaitsForPeers(t *testing.T) {
 	cfg.Set(optionBeeAPIAddr, "127.0.0.1:1") // nothing is proxied
 	s := &Server{noPeerRetry: time.Millisecond}
 	addr, err := s.start(t.Context(), &node.Bee{
-		RPCService:    chunks,
+		Chunks:        chunks,
 		Overlay:       swarm.RandAddress(t),
 		Stabilized:    func() bool { return true },
 		Stamping:      &node.Stamping{},

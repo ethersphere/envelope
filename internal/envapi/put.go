@@ -23,13 +23,13 @@ const noPeerRetryDelay = 5 * time.Second
 // UNAVAILABLE); bee's API waits for one until the request ends instead, and
 // so does the envelope, to answer as bee does.
 type waitForPeers struct {
-	node.RPCService
+	node.Chunks
 	delay time.Duration
 }
 
 func (w waitForPeers) Put(ctx context.Context, addr swarm.Address, data, stamp []byte) (*node.UploadReceipt, error) {
 	for {
-		receipt, err := w.RPCService.Put(ctx, addr, data, stamp)
+		receipt, err := w.Chunks.Put(ctx, addr, data, stamp)
 		if !errors.Is(err, topology.ErrNotFound) {
 			return receipt, err
 		}
