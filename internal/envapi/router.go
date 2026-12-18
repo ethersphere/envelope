@@ -321,13 +321,14 @@ func (api *Api) newRouter() http.Handler {
 		})).ServeHTTP(w, r)
 	}))
 
-	// Stewardship: GET /stewardship/{address} for a hex reference answers
-	// with the node's own check, which asks the network only, never the local
-	// store; PUT with a batch ID re-uploads the content: every chunk under
-	// the reference is stamped with the node's stamping state and pushed
-	// through the node's RPC service (stewardship.go). Bee gets other
-	// methods, ENS names and CIDs, and headers it would refuse. Bee
-	// compresses these responses for clients that accept gzip; so does this.
+	// Stewardship: GET /stewardship/{address} for a reference (hex, or a
+	// name, as for /bytes) answers with the node's own check, which asks the
+	// network only, never the local store; PUT with a batch ID re-uploads the
+	// content: every chunk under the reference is stamped with the node's
+	// stamping state and pushed through the node's RPC service
+	// (stewardship.go). Bee gets other methods, names that don't resolve, and
+	// headers it would refuse. Bee compresses these responses for clients
+	// that accept gzip; so does this.
 	stewardship := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		req, ok := api.inProcessStewardship(r)
 		if !ok {

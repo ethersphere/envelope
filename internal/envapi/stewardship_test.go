@@ -59,7 +59,7 @@ func (f *fakeStewardship) IsRetrievable(_ context.Context, root swarm.Address, r
 // stewardshipEnv starts the envelope with a node service, a stamping state
 // and a retrievability check, any of them nil for none, in front of a fake
 // bee.
-func stewardshipEnv(t *testing.T, chunks *fakeChunks, st *stampingEnv, check *fakeStewardship) (string, *fakeBee) {
+func stewardshipEnv(t *testing.T, chunks *fakeChunks, st *stampingEnv, check *fakeStewardship, res ...nameResolver) (string, *fakeBee) {
 	t.Helper()
 	bee := &fakeBee{}
 	beeSrv := httptest.NewServer(bee)
@@ -74,6 +74,9 @@ func stewardshipEnv(t *testing.T, chunks *fakeChunks, st *stampingEnv, check *fa
 	}
 	if check != nil {
 		api.stewardship = check
+	}
+	if len(res) > 0 {
+		api.resolver = res[0]
 	}
 	env := httptest.NewServer(api.newRouter())
 	t.Cleanup(env.Close)
@@ -451,6 +454,69 @@ func TestStewardshipRouting(t *testing.T) {
 			}
 			if !tc.inProcess && (bee.method != tc.method || bee.path != prefix+tc.path) {
 				t.Fatalf("bee got %s %s, want %s %s", bee.method, bee.path, tc.method, prefix+tc.path)
+			}
+		})
+	}
+}
+
+// TestStewardshipNames checks that GET and PUT /stewardship/{address} with
+// an ENS name or a CID are served in-process at the reference the name
+// resolves to, as bee resolves it, so a re-upload by name is stamped by the
+// envelope, not by bee. A name that doesn't resolve goes to bee, and a
+// request bee would refuse anyway goes there without a lookup.
+func TestStewardshipNames(t *testing.T) {
+	root, cs := stewardContent(t, "bytes", redundancy.NONE)
+	cidName := testCID(t, root, 0xfa)
+	e := newStampingEnv(t, usableBatch())
+	batch := map[string]string{"Swarm-Postage-Batch-Id": hex.EncodeToString(e.batch.id), "Swarm-Redundancy-Level": "0"}
+
+	for _, name := range []string{"swarm.eth", cidName} {
+		t.Run("put "+name, func(t *testing.T) {
+			res := &fakeResolver{names: map[string]swarm.Address{"swarm.eth": root, cidName: root}}
+			chunks := &fakeChunks{chunks: chunkMap(t, cs)}
+			env, bee := stewardshipEnv(t, chunks, e, nil, res)
+			status, _, body := stewardshipRequestTo(t, http.MethodPut, env+"/stewardship/"+name, batch)
+			if status != http.StatusOK || bee.method != "" {
+				t.Fatalf("got %d %q (bee got %q), want 200 served in-process", status, body, bee.method)
+			}
+			if want := len(beeReupload(t, cs, root, redundancy.NONE)); len(chunks.uploads) != want {
+				t.Fatalf("pushed %d chunks, want the %d under the resolved reference", len(chunks.uploads), want)
+			}
+		})
+		t.Run("get "+name, func(t *testing.T) {
+			res := &fakeResolver{names: map[string]swarm.Address{"swarm.eth": root, cidName: root}}
+			check := &fakeStewardship{ok: true}
+			env, bee := stewardshipEnv(t, &fakeChunks{}, e, check, res)
+			status, _, body := stewardshipRequestTo(t, http.MethodGet, env+"/stewardship/"+name, nil)
+			if status != http.StatusOK || bee.method != "" || len(check.calls) != 1 || !check.calls[0].root.Equal(root) {
+				t.Fatalf("got %d %q (bee got %q, checks %v), want 200 served in-process for %s", status, body, bee.method, check.calls, root)
+			}
+		})
+	}
+
+	for _, tc := range []struct {
+		name    string
+		path    string
+		header  map[string]string
+		lookups int
+	}{
+		{name: "name that doesn't resolve", path: "unknown.eth", header: batch, lookups: 1},
+		{name: "batch not hex", path: "swarm.eth", header: map[string]string{"Swarm-Postage-Batch-Id": "zz"}},
+		{name: "resolves to a short reference", path: "short.eth", header: batch, lookups: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			res := &fakeResolver{names: map[string]swarm.Address{"swarm.eth": root, "short.eth": swarm.NewAddress(root.Bytes()[:16])}}
+			chunks := &fakeChunks{chunks: chunkMap(t, cs)}
+			env, bee := stewardshipEnv(t, chunks, e, nil, res)
+			stewardshipRequestTo(t, http.MethodPut, env+"/stewardship/"+tc.path, tc.header)
+			if bee.method != http.MethodPut || bee.path != "/stewardship/"+tc.path {
+				t.Fatalf("bee got %q %q, want PUT /stewardship/%s", bee.method, bee.path, tc.path)
+			}
+			if n := res.lookups(); n != tc.lookups {
+				t.Fatalf("%d lookups, want %d", n, tc.lookups)
+			}
+			if len(chunks.uploads) != 0 {
+				t.Fatalf("pushed %d chunks, want none", len(chunks.uploads))
 			}
 		})
 	}

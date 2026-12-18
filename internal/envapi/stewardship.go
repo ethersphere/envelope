@@ -35,14 +35,15 @@ type stewardshipRequest struct {
 // reference (32 bytes, or 64 when encrypted) with a Swarm-Redundancy-Level
 // bee accepts, if any. A GET needs the node's retrievability check; a PUT
 // needs the node's RPC service and stamping state and a batch ID in
-// Swarm-Postage-Batch-Id. Bee gets everything else: other methods, ENS names
-// and CIDs, and headers it would refuse, so it gives its own answer.
+// Swarm-Postage-Batch-Id. An ENS name or a CID is resolved as bee resolves
+// it (resolve.go), so a PUT by name is stamped here, not by bee. Bee gets
+// everything else: other methods, names that don't resolve, and headers it
+// would refuse, so it gives its own answer.
 func (api *Api) inProcessStewardship(r *http.Request) (stewardshipRequest, bool) {
-	addr, err := swarm.ParseHexAddress(r.PathValue("address"))
-	if err != nil || (len(addr.Bytes()) != swarm.HashSize && len(addr.Bytes()) != encryption.ReferenceSize) {
-		return stewardshipRequest{}, false
-	}
-	req := stewardshipRequest{addr: addr}
+	name := r.PathValue("address")
+	addr, err := swarm.ParseHexAddress(name)
+	named := err != nil
+	var req stewardshipRequest
 	switch r.Method {
 	case http.MethodGet:
 		if api.stewardship == nil {
@@ -70,6 +71,17 @@ func (api *Api) inProcessStewardship(r *http.Request) (stewardshipRequest, bool)
 		}
 		req.rLevel = l
 	}
+	// Resolved last, so a request bee would refuse anyway costs no ENS lookup.
+	if named {
+		var ok bool
+		if addr, ok = api.resolveName(name); !ok {
+			return stewardshipRequest{}, false
+		}
+	}
+	if n := len(addr.Bytes()); n != swarm.HashSize && n != encryption.ReferenceSize {
+		return stewardshipRequest{}, false
+	}
+	req.addr = addr
 	return req, true
 }
 

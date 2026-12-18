@@ -2,7 +2,7 @@
 
 The envelope aims at the same answers as bee's API, route for route: status, message, headers and body. The conformance suite (`test/conformance`) checks this on both ports. This page lists the cases where the envelope answers differently on purpose, and why. Anything not listed here that differs from bee is a bug.
 
-Only routes the envelope serves itself can differ. Requests it leaves to bee (malformed input, `Swarm-Cache: false`, ENS names and CIDs, `*.swarm.localhost`, the routes it doesn't serve, WebSockets) reach bee unchanged. The list of routes the envelope serves is in [run-and-test.md](run-and-test.md).
+Only routes the envelope serves itself can differ. Requests it leaves to bee (malformed input, `Swarm-Cache: false`, names that don't resolve, `*.swarm.localhost`, the routes it doesn't serve) reach bee unchanged. The list of routes the envelope serves is in [run-and-test.md](run-and-test.md).
 
 None of these changes what a client has to do: bee-js and bee-dashboard turn every status from 400 up into one error and don't branch on the code or the message (checked in the Bee Diet client review, task 5.3).
 
