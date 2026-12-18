@@ -52,7 +52,11 @@ type stampingEnv struct {
 	// stamping.NewStamper, which a node keeps to itself.
 	stamps storage.Store
 	signer crypto.Signer
-	batch  testBatch
+	// issuers and batches are the full issuer service and batch store
+	// behind stamping.Issuers and stamping.Batches, as the node has them.
+	issuers postage.Service
+	batches postage.Storer
+	batch   testBatch
 	// closeIssuers closes the issuer service, which saves dirty issuers to
 	// the store; the test cleanup calls it too.
 	closeIssuers func() error
@@ -114,6 +118,8 @@ func newStampingEnv(t *testing.T, b testBatch) *stampingEnv {
 		owner:        owner,
 		stamps:       store,
 		signer:       signer,
+		issuers:      issuers,
+		batches:      batches,
 		batch:        b,
 		closeIssuers: closeIssuers,
 	}

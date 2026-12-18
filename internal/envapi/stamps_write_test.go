@@ -483,7 +483,7 @@ func TestBatchCreateAddsIssuer(t *testing.T) {
 		}),
 	)
 	// The node's client, as bee builds it in NewBee.
-	client := postagecontract.New(owner, postageAddr, postageABI, bzzAddr, tx, e.stamping.Issuers, e.stamping.Batches, true, 0)
+	client := postagecontract.New(owner, postageAddr, postageABI, bzzAddr, tx, e.issuers, e.batches, true, 0)
 	e.stamping.Contract = &node.PostageContract{
 		Client:         client,
 		MinFeePriority: transaction.FeePriorityLow, MaxFeePriority: transaction.FeePriorityAggressive,

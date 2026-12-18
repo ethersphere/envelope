@@ -16,6 +16,7 @@ import (
 	"testing"
 
 	"github.com/ethersphere/bee/v2/pkg/log"
+	"github.com/ethersphere/bee/v2/pkg/node"
 	"github.com/ethersphere/bee/v2/pkg/postage"
 	batchstoremock "github.com/ethersphere/bee/v2/pkg/postage/batchstore/mock"
 )
@@ -40,14 +41,16 @@ func withBatches(e *stampingEnv, opts ...batchstoremock.Option) *stampingEnv {
 		Block: 100, TotalAmount: big.NewInt(0), CurrentPrice: big.NewInt(10),
 	})}, opts...)
 	st := *e.stamping
-	st.Batches = batchstoremock.New(opts...)
+	batches := batchstoremock.New(opts...)
+	st.Batches = batches
 	c := *e
+	c.batches = batches
 	c.stamping = &st
 	return &c
 }
 
 // failingIterate is a batch store whose Iterate fails.
-type failingIterate struct{ postage.Storer }
+type failingIterate struct{ node.BatchReader }
 
 func (failingIterate) Iterate(func(*postage.Batch) (bool, error)) error {
 	return errors.New("batch store down")
@@ -183,7 +186,7 @@ func TestStampLabelInProcess(t *testing.T) {
 
 	// Saved at once, as bee does: a fresh issuer service on the same store
 	// has the label without closing the first one.
-	reopened, err := postage.NewService(log.Noop, e.stamps, e.stamping.Batches, 1, false)
+	reopened, err := postage.NewService(log.Noop, e.stamps, e.batches, 1, false)
 	if err != nil {
 		t.Fatal(err)
 	}

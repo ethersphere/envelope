@@ -67,7 +67,7 @@ func newAccess(tb testing.TB) (*node.AccessControl, *ecdsa.PrivateKey) {
 		tb.Fatal(err)
 	}
 	ctrl := accesscontrol.NewController(accesscontrol.NewLogic(accesscontrol.NewDefaultSession(key)))
-	return &node.AccessControl{Controller: ctrl, Publisher: &key.PublicKey}, key
+	return &node.AccessControl{AccessController: ctrl, Publisher: &key.PublicKey}, key
 }
 
 // testPublisher is a valid Swarm-Act-Publisher value: the generator point.
