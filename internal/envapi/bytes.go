@@ -42,28 +42,29 @@ type download struct {
 	fallback  *bool
 	timeout   *string
 	lookahead *int
-	// act is set for an ACT download (GET /bytes only): address is the
-	// encrypted reference, which act decrypts.
+	// act is set for an ACT download: address is the encrypted reference,
+	// which act decrypts.
 	act *actDownload
 }
 
 // inProcessBytesGet reports whether a GET or HEAD /bytes/{address} request is
-// one the envelope serves itself, and returns it (inProcessDownload). An ACT
-// download needs the node's access control.
+// one the envelope serves itself, and returns it (inProcessACTDownload).
 func (api *Api) inProcessBytesGet(r *http.Request) (download, bool) {
-	req, ok := api.inProcessDownload(r)
-	if !ok || req.act != nil && api.access == nil {
-		return download{}, false
-	}
-	return req, true
+	return api.inProcessACTDownload(r)
 }
 
 // inProcessBzzGet reports whether a GET or HEAD /bzz/{address}/{path} request
-// is one the envelope serves itself, and returns it (inProcessDownload). ACT
-// downloads go to bee: the envelope doesn't do ACT on /bzz yet.
+// is one the envelope serves itself, and returns it (inProcessACTDownload).
 func (api *Api) inProcessBzzGet(r *http.Request) (download, bool) {
+	return api.inProcessACTDownload(r)
+}
+
+// inProcessACTDownload is inProcessDownload for a route bee wraps in its
+// actDecryptionHandler: an ACT download also needs the node's access
+// control.
+func (api *Api) inProcessACTDownload(r *http.Request) (download, bool) {
 	req, ok := api.inProcessDownload(r)
-	if !ok || req.act != nil {
+	if !ok || req.act != nil && api.access == nil {
 		return download{}, false
 	}
 	return req, true

@@ -175,6 +175,29 @@ func TestBzzFile(t *testing.T) {
 // reference.
 func uploadSite(t *testing.T, base string) string {
 	t.Helper()
+	ref, _ := upload(t, base, "/bzz", siteHeader(nil), siteTar(t))
+	return ref
+}
+
+// siteHeader is the header of a tar collection upload of siteTar, with extra
+// headers added.
+func siteHeader(extra map[string]string) map[string]string {
+	h := map[string]string{
+		"Content-Type":         "application/x-tar",
+		"Swarm-Collection":     "true",
+		"Swarm-Index-Document": "index.html",
+		"Swarm-Error-Document": "error.html",
+	}
+	for k, v := range extra {
+		h[k] = v
+	}
+	return h
+}
+
+// siteTar is a small website as a tar archive: an index and an error
+// document, and a page in a directory.
+func siteTar(t *testing.T) string {
+	t.Helper()
 	var buf bytes.Buffer
 	tw := tar.NewWriter(&buf)
 	for name, body := range map[string]string{
@@ -192,13 +215,7 @@ func uploadSite(t *testing.T, base string) string {
 	if err := tw.Close(); err != nil {
 		t.Fatal(err)
 	}
-	ref, _ := upload(t, base, "/bzz", map[string]string{
-		"Content-Type":         "application/x-tar",
-		"Swarm-Collection":     "true",
-		"Swarm-Index-Document": "index.html",
-		"Swarm-Error-Document": "error.html",
-	}, buf.String())
-	return ref
+	return buf.String()
 }
 
 // TestBzzRedirects checks bee's trailing-slash redirects on a website: 308

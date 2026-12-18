@@ -25,6 +25,7 @@ import (
 	"github.com/ethersphere/bee/v2/pkg/file/pipeline"
 	"github.com/ethersphere/bee/v2/pkg/file/pipeline/builder"
 	"github.com/ethersphere/bee/v2/pkg/file/redundancy"
+	"github.com/ethersphere/bee/v2/pkg/manifest"
 	"github.com/ethersphere/bee/v2/pkg/node"
 	"github.com/ethersphere/bee/v2/pkg/storage"
 	"github.com/ethersphere/bee/v2/pkg/swarm"
@@ -225,8 +226,7 @@ func TestBytesACTErrors(t *testing.T) {
 }
 
 // TestBytesACTRouting checks which ACT requests go to bee: all of them
-// without access control, those with ACT headers bee would refuse, and ACT
-// downloads from /bzz.
+// without access control, and those with ACT headers bee would refuse.
 func TestBytesACTRouting(t *testing.T) {
 	e := newStampingEnv(t, usableBatch())
 	access, key := newAccess(t)
@@ -248,7 +248,8 @@ func TestBytesACTRouting(t *testing.T) {
 		{"bad history", http.MethodGet, "/bytes/" + ref, map[string]string{"Swarm-Act-Publisher": pub, "Swarm-Act-History-Address": "zz"}, false},
 		{"bad timestamp", http.MethodGet, "/bytes/" + ref, map[string]string{"Swarm-Act-Publisher": pub, "Swarm-Act-History-Address": ref, "Swarm-Act-Timestamp": "now"}, false},
 		{"act cache off", http.MethodGet, "/bytes/" + ref, map[string]string{"Swarm-Act-Publisher": pub, "Swarm-Act-History-Address": ref, "Swarm-Cache": "false"}, false},
-		{"bzz", http.MethodGet, "/bzz/" + ref + "/", act, false},
+		{"bzz without access control", http.MethodGet, "/bzz/" + ref + "/", act, true},
+		{"bzz, bad publisher", http.MethodGet, "/bzz/" + ref + "/", map[string]string{"Swarm-Act-Publisher": "02ab", "Swarm-Act-History-Address": ref}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			a := access
@@ -373,6 +374,114 @@ func TestBytesACTEmptyReference(t *testing.T) {
 	head, _ := bytesRequest(t, http.MethodHead, env+"/bytes/"+ref.String(), h)
 	if head.StatusCode != http.StatusBadRequest || head.ContentLength > 0 {
 		t.Errorf("HEAD: got %d with Content-Length %d, want 400 and no body", head.StatusCode, head.ContentLength)
+	}
+	if bee.method != "" {
+		t.Errorf("bee got %s %s, want everything in-process", bee.method, bee.path)
+	}
+}
+
+// memPutter stores chunks in chunks, as pushed.
+func memPutter(chunks *memChunks) storage.Putter {
+	return storage.PutterFunc(func(ctx context.Context, ch swarm.Chunk) error {
+		_, err := chunks.Put(ctx, ch.Address(), ch.Data(), nil)
+		return err
+	})
+}
+
+// storeEncryptedSite stores the test site in chunks encrypted, as an ACT
+// POST /bzz does (it always encrypts), and returns the manifest's 64-byte
+// reference.
+func storeEncryptedSite(t *testing.T, chunks *memChunks) swarm.Address {
+	t.Helper()
+	ctx := t.Context()
+	putter := memPutter(chunks)
+	m, err := manifest.NewDefaultManifest(loadsave.New(chunks, discardPutter{}, func() pipeline.Interface {
+		return builder.NewPipelineBuilder(ctx, putter, true, redundancy.NONE)
+	}, redundancy.NONE), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files, rootMeta := testSite()
+	for _, f := range files {
+		ref, err := builder.FeedPipeline(ctx, builder.NewPipelineBuilder(ctx, putter, true, redundancy.NONE), strings.NewReader(f.body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := m.Add(ctx, f.path, manifest.NewEntry(ref, f.meta)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := m.Add(ctx, manifest.RootPath, manifest.NewEntry(swarm.ZeroAddress, rootMeta)); err != nil {
+		t.Fatal(err)
+	}
+	ref, err := m.Store(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ref
+}
+
+// actSite encrypts plain, a 64-byte reference, for the node's key under a
+// new history, as an ACT upload does. It returns the encrypted reference
+// and the history address.
+func actSite(t *testing.T, chunks *memChunks, access *node.AccessControl, plain swarm.Address) (swarm.Address, swarm.Address) {
+	t.Helper()
+	putter := memPutter(chunks)
+	ls := loadsave.New(chunks, discardPutter{}, func() pipeline.Interface {
+		return builder.NewPipelineBuilder(t.Context(), putter, false, redundancy.NONE)
+	}, redundancy.DefaultDownloadLevel)
+	_, history, ref, err := access.UploadHandler(t.Context(), ls, plain, access.Publisher, swarm.ZeroAddress)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ref, history
+}
+
+// TestBzzACT checks that an ACT GET and HEAD /bzz/{address}/{path} are
+// served in-process as bee serves them: the reference is decrypted with the
+// node's access control, then the manifest at the decrypted reference is
+// read and the path served from it. Bee's answers to a failed decryption
+// are the ones /bytes gives; a reference that decrypts to all zeros is no
+// manifest (404), as bee doesn't check it on /bzz.
+func TestBzzACT(t *testing.T) {
+	e := newStampingEnv(t, usableBatch())
+	chunks := newMemChunks()
+	access, key := newAccess(t)
+	env, bee := actEnv(t, e, chunks, access)
+
+	ref, history := actSite(t, chunks, access, storeEncryptedSite(t, chunks))
+	zeroRef, zeroHistory := actSite(t, chunks, access, swarm.NewAddress(make([]byte, 2*swarm.HashSize)))
+
+	pub := publisherHex(&key.PublicKey)
+	act := map[string]string{"Swarm-Act-Publisher": pub, "Swarm-Act-History-Address": history.String()}
+	other, _ := newAccess(t)
+
+	tests := []struct {
+		name, method, path string
+		header             map[string]string
+		status             int
+		body               string // checked when not empty
+	}{
+		{"index document", http.MethodGet, "/bzz/" + ref.String() + "/", act, http.StatusOK, "<h1>home</h1>"},
+		{"file in a directory", http.MethodGet, "/bzz/" + ref.String() + "/dir/b.txt", act, http.StatusOK, "inside dir"},
+		{"error document", http.MethodGet, "/bzz/" + ref.String() + "/nope", act, http.StatusOK, "<h1>not here</h1>"},
+		{"head", http.MethodHead, "/bzz/" + ref.String() + "/a.txt", act, http.StatusOK, ""},
+		{"under v1", http.MethodGet, "/v1/bzz/" + ref.String() + "/a.txt", act, http.StatusOK, "abcdefghijklmnopqrstuvwxyz"},
+		{"unknown history", http.MethodGet, "/bzz/" + ref.String() + "/", map[string]string{"Swarm-Act-Publisher": pub, "Swarm-Act-History-Address": swarm.RandAddress(t).String()}, http.StatusNotFound, fmt.Sprintf(`{"code":404,"message":%q}`, msgActNotFound)},
+		{"invalid encrypted reference", http.MethodGet, "/bzz/" + ref.String()[:2*(2*swarm.HashSize+2)] + "/", act, http.StatusBadRequest, `{"code":400,"message":"invalid encrypted reference"}`},
+		{"another publisher", http.MethodGet, "/bzz/" + ref.String() + "/", map[string]string{"Swarm-Act-Publisher": publisherHex(other.Publisher), "Swarm-Act-History-Address": history.String()}, http.StatusNotFound, ""},
+		{"all-zero reference", http.MethodGet, "/bzz/" + zeroRef.String() + "/", map[string]string{"Swarm-Act-Publisher": pub, "Swarm-Act-History-Address": zeroHistory.String()}, http.StatusNotFound, ""},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			resp, body := bytesRequest(t, tc.method, env+tc.path, tc.header)
+			if resp.StatusCode != tc.status || tc.body != "" && strings.TrimSpace(string(body)) != tc.body {
+				t.Fatalf("got %d %q, want %d %q", resp.StatusCode, body, tc.status, tc.body)
+			}
+			if tc.method == http.MethodHead && resp.Header.Get("Content-Length") != "26" {
+				t.Errorf("HEAD: Content-Length %q, want 26", resp.Header.Get("Content-Length"))
+			}
+		})
 	}
 	if bee.method != "" {
 		t.Errorf("bee got %s %s, want everything in-process", bee.method, bee.path)

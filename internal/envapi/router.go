@@ -193,9 +193,9 @@ func (api *Api) newRouter() http.Handler {
 	// reference (hex, or a name, as for /bytes) read the manifest, follow a
 	// feed manifest, look the path up and join the entry in-process, over
 	// the node's RPC service (bzz.go).
-	// Bee gets the rest, as for /bytes, and ACT downloads, which the
-	// envelope doesn't do on /bzz yet. /bzz/{address} without a trailing
-	// slash is bee's permanent redirect to the URL with one.
+	// An ACT reference is decrypted first, as for /bytes. Bee gets the rest,
+	// as for /bytes. /bzz/{address} without a trailing slash is bee's
+	// permanent redirect to the URL with one.
 	handleAPI("GET /bzz/{address}", own(bzzRedirectHandler))
 	handleAPI("GET /bzz/{address}/{path...}", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		req, ok := api.inProcessBzzGet(r)

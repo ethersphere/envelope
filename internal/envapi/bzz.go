@@ -53,8 +53,21 @@ func bzzRedirectHandler(w http.ResponseWriter, r *http.Request) {
 // As for /bytes, the node's Get always caches, so Swarm-Cache: false goes to
 // bee, and chunks recovered from parity are not put in the node's cache (no
 // CacheChunk yet); the response is the same.
+//
+// An ACT download decrypts the reference first, as bee's
+// actDecryptionHandler does for /bzz too, and reads the manifest at the
+// decrypted one. Unlike /bytes, bee doesn't check that it isn't all zeros:
+// the manifest read fails instead.
 func (api *Api) bzzGetHandler(w http.ResponseWriter, r *http.Request, req download) {
 	logger := api.log()
+
+	address := req.address
+	if req.act != nil {
+		var ok bool
+		if address, ok = api.actDecrypt(w, r, req); !ok {
+			return
+		}
+	}
 
 	pathVar := r.PathValue("path")
 	if strings.HasSuffix(pathVar, "/") {
@@ -70,7 +83,6 @@ func (api *Api) bzzGetHandler(w http.ResponseWriter, r *http.Request, req downlo
 
 	download := rpcChunkGetter{rpc: api.chunks}
 	ls := loadsave.NewReadonly(download, discardPutter{}, req.rLevel)
-	address := req.address
 	feedDereferenced := false
 
 FETCH:

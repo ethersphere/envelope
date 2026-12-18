@@ -74,6 +74,40 @@ func TestACTBytes(t *testing.T) {
 	}
 }
 
+// TestACTBzz checks ACT downloads on /bzz as bee answers them: a website
+// uploaded with ACT reads back with the node's key as publisher, the index
+// document, a file in a directory and the error document, on GET and HEAD.
+func TestACTBzz(t *testing.T) {
+	t.Parallel()
+	base := target(t)
+	ref, resp := upload(t, base.String(), "/bzz", siteHeader(map[string]string{"Swarm-Act": "true"}), siteTar(t))
+	history := resp.header.Get("Swarm-Act-History-Address")
+	if len(history) != 64 {
+		t.Fatalf("Swarm-Act-History-Address %q: want a 32-byte reference", history)
+	}
+	act := map[string]string{"Swarm-Act-Publisher": nodePublicKey(t), "Swarm-Act-History-Address": history}
+
+	for _, tc := range []struct {
+		method, path, body string
+	}{
+		{http.MethodGet, "/", "<h1>index</h1>\n"},
+		{http.MethodGet, "/sub/page.txt", "sub page\n"},
+		{http.MethodGet, "/nope", "<p>404</p>\n"},
+		{http.MethodHead, "/sub/page.txt", ""},
+	} {
+		t.Run(tc.method+" "+tc.path, func(t *testing.T) {
+			t.Parallel()
+			got := do(t, base, request{method: tc.method, path: "/bzz/" + ref + tc.path, header: act})
+			if got.status != http.StatusOK || got.body != tc.body {
+				t.Fatalf("status %d, body %q; want 200, %q", got.status, got.body, tc.body)
+			}
+			if tc.method == http.MethodHead && got.contentLength != int64(len("sub page\n")) {
+				t.Errorf("Content-Length %d, want %d", got.contentLength, len("sub page\n"))
+			}
+		})
+	}
+}
+
 // TestACTBytesErrors checks bee's answers to ACT requests on /bytes that
 // fail, on a node without peers.
 func TestACTBytesErrors(t *testing.T) {
