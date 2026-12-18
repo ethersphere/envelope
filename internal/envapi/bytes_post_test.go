@@ -563,3 +563,115 @@ func TestBytesPostSavesIssuer(t *testing.T) {
 		})
 	}
 }
+
+// pushFailMarker starts the payload of every data chunk whose push
+// failOrHold fails.
+var pushFailMarker = []byte("failpush")
+
+// failOrHold is a node service for two uploads at once. Pushes of chunks
+// whose payload starts with pushFailMarker wait for gate; the first of them
+// then fails, and the others end with their upload. Every other push is
+// held until release or until its upload ends.
+type failOrHold struct {
+	fakeChunks
+	gate, release chan struct{}
+	marked, held  atomic.Int64
+	failed        atomic.Bool
+}
+
+func (f *failOrHold) Put(ctx context.Context, addr swarm.Address, data, stamp []byte) (*node.UploadReceipt, error) {
+	if len(data) > swarm.SpanSize && bytes.HasPrefix(data[swarm.SpanSize:], pushFailMarker) {
+		f.marked.Add(1)
+		<-f.gate
+		if f.failed.CompareAndSwap(false, true) {
+			return nil, &node.ChunkError{Code: node.ChunkErrorInternal, Err: errors.New("boom")}
+		}
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	f.held.Add(1)
+	defer f.held.Add(-1)
+	select {
+	case <-f.release:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	return f.fakeChunks.Put(ctx, addr, data, stamp)
+}
+
+// TestBytesPostFailedPushAnswersWhileSlotsHeld checks that an upload whose
+// push failed gives the failed push's answer while another upload holds
+// every push slot, instead of waiting for a slot for each chunk it has left.
+func TestBytesPostFailedPushAnswersWhileSlotsHeld(t *testing.T) {
+	e := newStampingEnv(t, usableBatch())
+	chunks := &failOrHold{gate: make(chan struct{}), release: make(chan struct{})}
+	beeSrv := httptest.NewServer(&fakeBee{})
+	t.Cleanup(beeSrv.Close)
+	beeURL, _ := url.Parse(beeSrv.URL)
+	router := (&Api{beeURL: beeURL, chunks: chunks, stamping: e.stamping}).newRouter()
+	otherIn := make(chan struct{})
+	envSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Test-Upload") == "other" {
+			close(otherIn)
+		}
+		router.ServeHTTP(w, r)
+	}))
+	t.Cleanup(envSrv.Close)
+	var wg sync.WaitGroup
+	t.Cleanup(wg.Wait) // after release, which runs first
+	t.Cleanup(func() { close(chunks.release) })
+
+	// The failing upload fills every slot with pushes that wait at the gate,
+	// and has more chunks than that left. Each starts with the marker.
+	failing := make([]byte, 4*pusher.ConcurrentPushes*swarm.ChunkSize)
+	_, _ = rand.Read(failing)
+	for i := 0; i < len(failing); i += swarm.ChunkSize {
+		copy(failing[i:], pushFailMarker)
+	}
+	type answer struct {
+		status int
+		body   []byte
+	}
+	answered := make(chan answer, 1)
+	wg.Go(func() {
+		status, _, body := postBytes(t, envSrv.URL+"/bytes", failing, directUpload(e.batch.id, "Swarm-Redundancy-Level", "0"))
+		answered <- answer{status, body}
+	})
+	if err := waitFor(10*time.Second, func() bool { return chunks.marked.Load() == pusher.ConcurrentPushes }); err != nil {
+		t.Fatal("the failing upload did not fill every slot")
+	}
+
+	// The other upload waits for a slot too, and takes every slot as the
+	// failing upload's pushes end.
+	other := make([]byte, 2*pusher.ConcurrentPushes*swarm.ChunkSize)
+	_, _ = rand.Read(other)
+	wg.Go(func() {
+		// Its pushes are held until the test ends, which cancels the
+		// request, so its answer doesn't matter.
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, envSrv.URL+"/bytes", bytes.NewReader(other))
+		if err != nil {
+			panic(err)
+		}
+		for k, v := range directUpload(e.batch.id, "Swarm-Redundancy-Level", "0", "X-Test-Upload", "other") {
+			req.Header.Set(k, v)
+		}
+		if resp, err := http.DefaultClient.Do(req); err == nil {
+			resp.Body.Close()
+		}
+	})
+	<-otherIn
+	time.Sleep(100 * time.Millisecond)
+
+	close(chunks.gate)
+	select {
+	case got := <-answered:
+		var msg struct {
+			Message string `json:"message"`
+		}
+		if err := json.Unmarshal(got.body, &msg); err != nil || got.status != http.StatusInternalServerError || msg.Message != "done split failed" {
+			t.Fatalf("got %d %s, want 500 %q", got.status, got.body, "done split failed")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatalf("no answer after the push failed: the upload waits for slots the other upload holds (%d held)", chunks.held.Load())
+	}
+}

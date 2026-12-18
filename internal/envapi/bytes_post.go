@@ -459,6 +459,7 @@ func (p *pushPutter) start(ch swarm.Chunk, st *postage.Stamp) error {
 		return fmt.Errorf("marshal stamp: %w", err)
 	}
 	addr, data := ch.Address(), ch.Data()
+	slot := true
 	select {
 	case p.slots <- struct{}{}:
 	case <-p.ctx.Done():
@@ -468,12 +469,16 @@ func (p *pushPutter) start(ch swarm.Chunk, st *postage.Stamp) error {
 		}
 		// A push failed, and done reports it with the status bee gives
 		// for it, so the split must not fail first. The chunk is stamped,
-		// so it still goes to the node, as every stamped chunk does; its
-		// push ends at once on the canceled ctx, freeing slots fast.
-		p.slots <- struct{}{}
+		// so it still goes to the node, as every stamped chunk does. Its
+		// push ends at once on the canceled ctx, so it goes without a
+		// slot: the slots are shared with other uploads, and waiting for
+		// one could last as long as another upload holds every one.
+		slot = false
 	}
 	p.eg.Go(func() error {
-		defer func() { <-p.slots }()
+		if slot {
+			defer func() { <-p.slots }()
+		}
 		if _, err := p.chunks.Put(p.ctx, addr, data, b); err != nil {
 			p.pushFailed.Store(true)
 			return fmt.Errorf("push %s: %w", addr, err)
