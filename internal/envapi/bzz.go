@@ -234,7 +234,7 @@ func (api *Api) serveManifestEntry(w http.ResponseWriter, r *http.Request, req d
 			w.Header().Del("X-Content-Type-Options")
 		}
 	}
-	api.serveJoined(w, r, req, entry.Reference(), extra, etag)
+	api.serveJoined(w, r, req, entry.Reference(), extra, etag, nil)
 }
 
 var quoteEscaper = strings.NewReplacer("\\", "\\\\", `"`, "\\\"")

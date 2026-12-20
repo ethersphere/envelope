@@ -305,6 +305,23 @@ func (api *Api) newRouter() http.Handler {
 		})).ServeHTTP(w, r)
 	}))
 
+	// SOC read: GET /soc/{owner}/{id} reads the SOC through the node's Get,
+	// unwraps it and joins the wrapped payload as /bytes does, or returns
+	// the wrapped chunk with Swarm-Only-Root-Chunk (soc.go). Bee gets HEAD
+	// (405), malformed path or headers, and Swarm-Cache: false. GET is not
+	// compressed, as bee leaves download GETs uncompressed so Content-Length
+	// stays.
+	handleAPI("GET /soc/{owner}/{id}", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		req, ok := api.inProcessSOCGet(r)
+		if !ok {
+			proxy.ServeHTTP(w, r)
+			return
+		}
+		own(func(w http.ResponseWriter, r *http.Request) {
+			api.socGetHandler(w, r, req)
+		}).ServeHTTP(w, r)
+	}))
+
 	// SOC write: POST /soc/{owner}/{id} with a caller's stamp or a batch ID
 	// and a validly signed chunk is served in-process the same way: a direct
 	// upload is pushed, a deferred or pinned one is put in the upload store.

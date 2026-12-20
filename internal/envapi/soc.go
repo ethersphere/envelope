@@ -5,13 +5,17 @@
 package envapi
 
 import (
+	"bytes"
 	"encoding/hex"
 	"errors"
+	"io"
 	"net/http"
+	"strconv"
 
 	beeapi "github.com/ethersphere/bee/v2/pkg/api"
 	"github.com/ethersphere/bee/v2/pkg/cac"
 	"github.com/ethersphere/bee/v2/pkg/crypto"
+	"github.com/ethersphere/bee/v2/pkg/file/redundancy"
 	"github.com/ethersphere/bee/v2/pkg/jsonhttp"
 	"github.com/ethersphere/bee/v2/pkg/postage"
 	"github.com/ethersphere/bee/v2/pkg/pusher"
@@ -91,6 +95,99 @@ func (api *Api) inProcessSOCUpload(r *http.Request) (chunkUpload, bool) {
 	}
 	up.addr, up.data = ch.Address(), ch.Data()
 	return up, true
+}
+
+// socGet is a GET /soc/{owner}/{id} request the envelope serves itself.
+type socGet struct {
+	owner, id []byte
+	onlyRoot  bool
+	download  download
+}
+
+// inProcessSOCGet reports whether a GET /soc/{owner}/{id} request is one
+// the envelope serves itself, and returns it: a GET (HEAD goes to bee,
+// which answers 405), a node to read from, owner and id as non-empty hex
+// bee's mapStructure would decode, Swarm-Only-Root-Chunk that parses as a
+// bool, and, unless only the root is asked for, download headers bee's
+// downloadHandler would accept with the cache left on. Bee gets everything
+// else, so it gives its own answer.
+func (api *Api) inProcessSOCGet(r *http.Request) (socGet, bool) {
+	if api.chunks == nil || r.Method != http.MethodGet {
+		return socGet{}, false
+	}
+	owner, err := hex.DecodeString(r.PathValue("owner"))
+	if err != nil || len(owner) == 0 {
+		return socGet{}, false
+	}
+	id, err := hex.DecodeString(r.PathValue("id"))
+	if err != nil || len(id) == 0 {
+		return socGet{}, false
+	}
+	onlyRoot, _, ok := headerBool(r, beeapi.SwarmOnlyRootChunk)
+	if !ok {
+		return socGet{}, false
+	}
+	if _, err := soc.CreateAddress(id, owner); err != nil {
+		return socGet{}, false
+	}
+	req := socGet{owner: owner, id: id, onlyRoot: onlyRoot, download: download{rLevel: redundancy.DefaultDownloadLevel}}
+	// Bee's downloadHandler, which joins the wrapped chunk, is not called
+	// when only the root is asked for, so those headers are not read then.
+	if !onlyRoot && !parseDownloadHeaders(r, &req.download) {
+		return socGet{}, false
+	}
+	return req, true
+}
+
+// socGetHandler mirrors bee's GET /soc/{owner}/{id}: it reads the SOC
+// through the node's Get, unwraps it, and answers with the wrapped payload
+// (joined when it is a tree) or, with Swarm-Only-Root-Chunk, the wrapped
+// chunk itself. Bee's statuses, messages and headers are kept, including
+// 404 for any failure to retrieve the SOC.
+func (api *Api) socGetHandler(w http.ResponseWriter, r *http.Request, req socGet) {
+	logger := api.log()
+
+	address, err := soc.CreateAddress(req.id, req.owner)
+	if err != nil {
+		logger.Error(err, "soc address cannot be created")
+		jsonhttp.BadRequest(w, "soc address cannot be created")
+		return
+	}
+
+	sch, err := api.chunks.Get(r.Context(), address)
+	if err != nil {
+		logger.Error(err, "soc retrieval has been failed")
+		jsonhttp.NotFound(w, "requested chunk cannot be retrieved")
+		return
+	}
+	socCh, err := soc.FromChunk(sch)
+	if err != nil {
+		logger.Error(err, "chunk is not a single owner chunk")
+		jsonhttp.InternalServerError(w, "chunk is not a single owner chunk")
+		return
+	}
+
+	sig := socCh.Signature()
+	wc := socCh.WrappedChunk()
+
+	additionalHeaders := http.Header{
+		beeapi.ContentTypeHeader:          {"application/octet-stream"},
+		beeapi.SwarmSocSignatureHeader:    {hex.EncodeToString(sig)},
+		beeapi.AccessControlExposeHeaders: {beeapi.SwarmSocSignatureHeader},
+	}
+
+	if req.onlyRoot {
+		w.Header().Set(beeapi.ContentLengthHeader, strconv.Itoa(len(wc.Data())))
+		for name, values := range additionalHeaders {
+			for _, value := range values {
+				w.Header().Add(name, value)
+			}
+		}
+		_, _ = io.Copy(w, bytes.NewReader(wc.Data()))
+		return
+	}
+
+	api.serveJoined(w, r, req.download, wc.Address(), additionalHeaders, true, wc)
 }
 
 // socPostHandler mirrors bee's POST /soc/{owner}/{id} for a direct upload

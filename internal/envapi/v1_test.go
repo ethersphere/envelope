@@ -39,7 +39,11 @@ func TestV1RoutesInProcess(t *testing.T) {
 	defer writes.Release(1)
 
 	ch, _ := cac.New([]byte("v1 chunk"))
-	chunks := &fakeChunks{chunks: map[string][]byte{ch.Address().String(): ch.Data()}}
+	s := newTestSOC(t, "v1 soc")
+	chunks := &fakeChunks{chunks: map[string][]byte{
+		ch.Address().String():      ch.Data(),
+		s.chunk.Address().String(): s.chunk.Data(),
+	}}
 	bee := &fakeBee{}
 	beeSrv := httptest.NewServer(bee)
 	t.Cleanup(beeSrv.Close)
@@ -56,6 +60,7 @@ func TestV1RoutesInProcess(t *testing.T) {
 		status             int
 	}{
 		{"chunk get", http.MethodGet, "/v1/chunks/" + ch.Address().String(), nil, "", http.StatusOK},
+		{"soc get", http.MethodGet, "/v1/soc/" + s.owner + "/" + s.id, nil, "", http.StatusOK},
 		{"chunk upload", http.MethodPost, "/v1/chunks", batch, string(ch.Data()), http.StatusCreated},
 		{"stamp signing", http.MethodPost, "/v1/envelope/" + strings.Repeat("ab", 32), batch, "", http.StatusCreated},
 		{"stamps", http.MethodGet, "/v1/stamps", nil, "", http.StatusOK},

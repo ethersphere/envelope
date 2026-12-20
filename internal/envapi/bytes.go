@@ -13,6 +13,7 @@ import (
 	"time"
 
 	beeapi "github.com/ethersphere/bee/v2/pkg/api"
+	"github.com/ethersphere/bee/v2/pkg/file"
 	"github.com/ethersphere/bee/v2/pkg/file/joiner"
 	"github.com/ethersphere/bee/v2/pkg/file/redundancy"
 	"github.com/ethersphere/bee/v2/pkg/file/redundancy/getter"
@@ -96,14 +97,39 @@ func (api *Api) inProcessDownload(r *http.Request) (download, bool) {
 	}
 
 	req := download{rLevel: redundancy.DefaultDownloadLevel, act: act}
+	if !parseDownloadHeaders(r, &req) {
+		return download{}, false
+	}
+	// Resolved last, so a request bee would refuse anyway costs no ENS lookup.
+	if named {
+		if address, ok = api.resolveName(name); !ok {
+			return download{}, false
+		}
+	}
+	if act == nil {
+		if n := len(address.Bytes()); n != swarm.HashSize && n != 2*swarm.HashSize {
+			return download{}, false
+		}
+		if swarm.NewAddress(address.Bytes()[:swarm.HashSize]).IsEmpty() {
+			return download{}, false
+		}
+	}
+	req.address = address
+	return req, true
+}
+
+// parseDownloadHeaders reads the download headers bee's downloadHandler
+// reads into req. ok is false when a header is present and bee would
+// refuse it, or when Swarm-Cache turns the cache off: the node's Get
+// always caches, as the SWIP leaves caching control for later.
+func parseDownloadHeaders(r *http.Request, req *download) bool {
+	ok := true
 	header := func(name string) (string, bool) {
 		if _, present := r.Header[name]; !present {
 			return "", false
 		}
 		return r.Header.Get(name), true
 	}
-	// The node's Get always caches, as the SWIP leaves caching control for
-	// later, so a request that turns the cache off goes to bee.
 	if v, present := header(beeapi.SwarmCacheHeader); present {
 		b, err := strconv.ParseBool(v)
 		ok = ok && err == nil && b
@@ -136,25 +162,7 @@ func (api *Api) inProcessDownload(r *http.Request) (download, bool) {
 		size := int(n)
 		req.lookahead = &size
 	}
-	if !ok {
-		return download{}, false
-	}
-	// Resolved last, so a request bee would refuse anyway costs no ENS lookup.
-	if named {
-		if address, ok = api.resolveName(name); !ok {
-			return download{}, false
-		}
-	}
-	if act == nil {
-		if n := len(address.Bytes()); n != swarm.HashSize && n != 2*swarm.HashSize {
-			return download{}, false
-		}
-		if swarm.NewAddress(address.Bytes()[:swarm.HashSize]).IsEmpty() {
-			return download{}, false
-		}
-	}
-	req.address = address
-	return req, true
+	return ok
 }
 
 // bytesGetHandler mirrors bee's GET and HEAD /bytes/{address}: it joins the
@@ -185,13 +193,15 @@ func (api *Api) bytesGetHandler(w http.ResponseWriter, r *http.Request, req down
 			return
 		}
 	}
-	api.serveJoined(w, r, req, reference, http.Header{beeapi.ContentTypeHeader: {"application/octet-stream"}}, true)
+	api.serveJoined(w, r, req, reference, http.Header{beeapi.ContentTypeHeader: {"application/octet-stream"}}, true, nil)
 }
 
 // serveJoined mirrors bee's downloadHandler: it joins the data at reference
 // and serves it with http.ServeContent, with extra headers added once the
-// join has started, and an ETag of the reference when etag is set.
-func (api *Api) serveJoined(w http.ResponseWriter, r *http.Request, req download, reference swarm.Address, extra http.Header, etag bool) {
+// join has started, and an ETag of the reference when etag is set. When
+// rootCh is set, it is the already fetched root, as bee's GET /soc passes
+// the chunk a SOC wraps: that chunk is not stored at reference on its own.
+func (api *Api) serveJoined(w http.ResponseWriter, r *http.Request, req download, reference swarm.Address, extra http.Header, etag bool, rootCh swarm.Chunk) {
 	logger := api.log()
 
 	ctx, err := getter.SetConfigInContext(r.Context(), req.strategy, req.fallback, req.timeout, logger)
@@ -201,7 +211,15 @@ func (api *Api) serveJoined(w http.ResponseWriter, r *http.Request, req download
 		return
 	}
 
-	reader, size, err := joiner.New(ctx, rpcChunkGetter{rpc: api.chunks}, discardPutter{}, reference, req.rLevel)
+	var (
+		reader file.Joiner
+		size   int64
+	)
+	if rootCh != nil {
+		reader, size, err = joiner.NewJoiner(ctx, rpcChunkGetter{rpc: api.chunks}, discardPutter{}, reference, rootCh)
+	} else {
+		reader, size, err = joiner.New(ctx, rpcChunkGetter{rpc: api.chunks}, discardPutter{}, reference, req.rLevel)
+	}
 	if err != nil {
 		switch {
 		case errors.Is(err, storage.ErrNotFound):

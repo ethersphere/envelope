@@ -69,6 +69,22 @@ func TestOperatorErrorLogs(t *testing.T) {
 			want:   "get or create tag failed",
 		},
 		{
+			name:   "soc get missing",
+			method: http.MethodGet,
+			path:   func(*stampingEnv) string { return "/soc/" + logSOC.owner + "/" + logSOC.id },
+			want:   "soc retrieval has been failed",
+		},
+		{
+			name: "soc get not a soc",
+			setup: func(_ *stampingEnv, c *fakeChunks) {
+				ch, _ := cac.New([]byte("not a soc"))
+				c.chunks = map[string][]byte{logSOC.chunk.Address().String(): ch.Data()}
+			},
+			method: http.MethodGet,
+			path:   func(*stampingEnv) string { return "/soc/" + logSOC.owner + "/" + logSOC.id },
+			want:   "chunk is not a single owner chunk",
+		},
+		{
 			name:   "soc tag",
 			method: http.MethodPost,
 			path:   func(*stampingEnv) string { return logSOC.path() },
