@@ -15,7 +15,6 @@ import (
 	"strings"
 	"testing"
 
-	beeapi "github.com/ethersphere/bee/v2/pkg/api"
 	"github.com/ethersphere/bee/v2/pkg/node"
 	"github.com/ethersphere/bee/v2/pkg/soc"
 	"github.com/ethersphere/bee/v2/pkg/swarm"
@@ -63,15 +62,15 @@ func FuzzInProcessSOCUpload(f *testing.F) {
 		r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/soc/x/y?sig="+url.QueryEscape(sig), bytes.NewReader(body))
 		r.SetPathValue("owner", owner)
 		r.SetPathValue("id", id)
-		r.Header.Set(beeapi.SwarmPostageBatchIdHeader, batchHeader)
+		r.Header.Set(SwarmPostageBatchIdHeader, batchHeader)
 		if sendDeferred {
-			r.Header.Set(beeapi.SwarmDeferredUploadHeader, deferred)
+			r.Header.Set(SwarmDeferredUploadHeader, deferred)
 		}
 		if tag {
-			r.Header.Set(beeapi.SwarmTagHeader, "1")
+			r.Header.Set(SwarmTagHeader, "1")
 		}
 		if pin {
-			r.Header.Set(beeapi.SwarmPinHeader, "true")
+			r.Header.Set(SwarmPinHeader, "true")
 		}
 
 		up, ok := api.inProcessSOCUpload(r)

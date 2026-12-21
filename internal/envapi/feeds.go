@@ -11,13 +11,12 @@ import (
 	"strconv"
 
 	"github.com/ethereum/go-ethereum/common"
-	beeapi "github.com/ethersphere/bee/v2/pkg/api"
 	"github.com/ethersphere/bee/v2/pkg/encryption"
-	"github.com/ethersphere/bee/v2/pkg/feeds"
-	"github.com/ethersphere/bee/v2/pkg/file/redundancy"
-	"github.com/ethersphere/bee/v2/pkg/jsonhttp"
 	"github.com/ethersphere/bee/v2/pkg/postage"
 	"github.com/ethersphere/bee/v2/pkg/swarm"
+	"github.com/ethersphere/envelope/pkg/feeds"
+	"github.com/ethersphere/envelope/pkg/file/redundancy"
+	"github.com/ethersphere/envelope/pkg/jsonhttp"
 )
 
 // feedUpload is a POST /feeds/{owner}/{topic} request the envelope serves
@@ -58,36 +57,36 @@ func (api *Api) inProcessFeedPost(r *http.Request) (feedUpload, bool) {
 		return feedUpload{}, false
 	}
 
-	if _, present := r.Header[beeapi.SwarmPostageBatchIdHeader]; !present {
+	if _, present := r.Header[SwarmPostageBatchIdHeader]; !present {
 		return feedUpload{}, false
 	}
-	batchID, err := hex.DecodeString(r.Header.Get(beeapi.SwarmPostageBatchIdHeader))
+	batchID, err := hex.DecodeString(r.Header.Get(SwarmPostageBatchIdHeader))
 	if err != nil || len(batchID) == 0 {
 		return feedUpload{}, false
 	}
 	req := splitUpload{batchID: batchID, rLevel: redundancy.DefaultUploadLevel}
 
-	pin, _, ok := headerBool(r, beeapi.SwarmPinHeader)
+	pin, _, ok := headerBool(r, SwarmPinHeader)
 	if !ok {
 		return feedUpload{}, false
 	}
-	deferred, present, ok := headerBool(r, beeapi.SwarmDeferredUploadHeader)
+	deferred, present, ok := headerBool(r, SwarmDeferredUploadHeader)
 	if !ok {
 		return feedUpload{}, false
 	}
-	act, _, ok := headerBool(r, beeapi.SwarmActHeader)
+	act, _, ok := headerBool(r, SwarmActHeader)
 	if !ok || act && (api.access == nil || api.chunks == nil) {
 		return feedUpload{}, false
 	}
-	if _, present := r.Header[beeapi.SwarmActHistoryAddressHeader]; present {
-		history, err := swarm.ParseHexAddress(r.Header.Get(beeapi.SwarmActHistoryAddressHeader))
+	if _, present := r.Header[SwarmActHistoryAddressHeader]; present {
+		history, err := swarm.ParseHexAddress(r.Header.Get(SwarmActHistoryAddressHeader))
 		if err != nil {
 			return feedUpload{}, false
 		}
 		req.history = history
 	}
-	if _, present := r.Header[beeapi.SwarmRedundancyLevelHeader]; present {
-		n, err := strconv.ParseUint(r.Header.Get(beeapi.SwarmRedundancyLevelHeader), 10, 8)
+	if _, present := r.Header[SwarmRedundancyLevelHeader]; present {
+		n, err := strconv.ParseUint(r.Header.Get(SwarmRedundancyLevelHeader), 10, 8)
 		l := redundancy.Level(n)
 		if err != nil || !l.Validate() {
 			return feedUpload{}, false
@@ -128,7 +127,7 @@ func (api *Api) feedPostHandler(w http.ResponseWriter, r *http.Request, req feed
 		return
 	}
 	if req.encryptForced {
-		w.Header().Set(beeapi.SwarmEncryptionForcedHeader, "true")
+		w.Header().Set(SwarmEncryptionForcedHeader, "true")
 	}
 	// drop ends an upload that failed and saves the batch's counters,
 	// before the answer.
@@ -210,10 +209,10 @@ func (api *Api) feedPostHandler(w http.ResponseWriter, r *http.Request, req feed
 	api.log().Debug("feed manifest uploaded", "reference", encrypted, "tag", up.tag, "pin", req.pin)
 
 	if req.act {
-		w.Header().Set(beeapi.SwarmActHistoryAddressHeader, history.String())
+		w.Header().Set(SwarmActHistoryAddressHeader, history.String())
 		// Bee sets, not adds, this one here.
-		w.Header().Set(beeapi.AccessControlExposeHeaders, beeapi.SwarmActHistoryAddressHeader)
-		w.Header().Add(beeapi.AccessControlExposeHeaders, beeapi.SwarmEncryptionForcedHeader)
+		w.Header().Set(AccessControlExposeHeaders, SwarmActHistoryAddressHeader)
+		w.Header().Add(AccessControlExposeHeaders, SwarmEncryptionForcedHeader)
 	}
 	jsonhttp.Created(w, struct {
 		Reference swarm.Address `json:"reference"`

@@ -11,15 +11,14 @@ import (
 	"strconv"
 	"sync"
 
-	beeapi "github.com/ethersphere/bee/v2/pkg/api"
 	"github.com/ethersphere/bee/v2/pkg/encryption"
-	"github.com/ethersphere/bee/v2/pkg/file/redundancy"
-	"github.com/ethersphere/bee/v2/pkg/jsonhttp"
 	"github.com/ethersphere/bee/v2/pkg/safe"
 	"github.com/ethersphere/bee/v2/pkg/storage"
 	"github.com/ethersphere/bee/v2/pkg/storer"
 	"github.com/ethersphere/bee/v2/pkg/swarm"
-	"github.com/ethersphere/bee/v2/pkg/traversal"
+	"github.com/ethersphere/envelope/pkg/file/redundancy"
+	"github.com/ethersphere/envelope/pkg/jsonhttp"
+	"github.com/ethersphere/envelope/pkg/traversal"
 	"golang.org/x/sync/semaphore"
 )
 
@@ -73,8 +72,8 @@ func (api *Api) inProcessPin(r *http.Request) (pinRequest, bool) {
 	if r.Method != http.MethodPost {
 		return req, true
 	}
-	if _, present := r.Header[beeapi.SwarmRedundancyLevelHeader]; present {
-		n, err := strconv.ParseUint(r.Header.Get(beeapi.SwarmRedundancyLevelHeader), 10, 8)
+	if _, present := r.Header[SwarmRedundancyLevelHeader]; present {
+		n, err := strconv.ParseUint(r.Header.Get(SwarmRedundancyLevelHeader), 10, 8)
 		l := redundancy.Level(n)
 		if err != nil || !l.Validate() {
 			return pinRequest{}, false

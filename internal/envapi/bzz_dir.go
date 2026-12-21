@@ -17,15 +17,14 @@ import (
 	"runtime"
 	"strings"
 
-	beeapi "github.com/ethersphere/bee/v2/pkg/api"
-	"github.com/ethersphere/bee/v2/pkg/file/pipeline/builder"
-	"github.com/ethersphere/bee/v2/pkg/file/redundancy"
-	"github.com/ethersphere/bee/v2/pkg/jsonhttp"
 	"github.com/ethersphere/bee/v2/pkg/log"
-	"github.com/ethersphere/bee/v2/pkg/manifest/mantaray"
 	"github.com/ethersphere/bee/v2/pkg/postage"
 	"github.com/ethersphere/bee/v2/pkg/pusher"
 	"github.com/ethersphere/bee/v2/pkg/swarm"
+	"github.com/ethersphere/envelope/pkg/file/pipeline/builder"
+	"github.com/ethersphere/envelope/pkg/file/redundancy"
+	"github.com/ethersphere/envelope/pkg/jsonhttp"
+	"github.com/ethersphere/envelope/pkg/manifest/mantaray"
 )
 
 // Bee's messages for directory uploads.
@@ -67,7 +66,7 @@ var (
 // envelope ends that session, which holds nothing.
 func (api *Api) bzzDirPostHandler(w http.ResponseWriter, r *http.Request, req bzzUpload) {
 	if req.encryptForced {
-		w.Header().Set(beeapi.SwarmEncryptionForcedHeader, "true")
+		w.Header().Set(SwarmEncryptionForcedHeader, "true")
 	}
 	up, ok := api.openSplitUpload(w, r, req.splitUpload, "putter failed")
 	if !ok {
@@ -107,7 +106,7 @@ func (api *Api) bzzDirPostHandler(w http.ResponseWriter, r *http.Request, req bz
 		return
 	}
 
-	reference, err := api.storeDir(r.Context(), req.encrypt, reader, up.putter, r.Header.Get(beeapi.SwarmIndexDocumentHeader), r.Header.Get(beeapi.SwarmErrorDocumentHeader), req.rLevel)
+	reference, err := api.storeDir(r.Context(), req.encrypt, reader, up.putter, r.Header.Get(SwarmIndexDocumentHeader), r.Header.Get(SwarmErrorDocumentHeader), req.rLevel)
 	if err != nil {
 		api.log().Debug("store dir failed", "error", err)
 		api.log().Error(nil, "store dir failed")
@@ -308,7 +307,7 @@ func (m *multipartReader) Next() (*dirFile, error) {
 	return &dirFile{
 		Path:        filePath,
 		Name:        filepath.Base(filePath),
-		ContentType: part.Header.Get(beeapi.ContentTypeHeader),
+		ContentType: part.Header.Get(ContentTypeHeader),
 		Reader:      part,
 	}, nil
 }

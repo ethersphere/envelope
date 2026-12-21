@@ -98,6 +98,8 @@ cd ..
 | `TestAnswersAreBees` | Every status and message an envelope handler answers with is one bee's `pkg/api` answers with. The three the envelope answers alone are listed with a reason; an entry bee starts answering, or the envelope stops, fails too. It checks messages, not routes: bee changing the status of a message on one route while another route keeps it is caught only by `TestBeeFuncsUnchanged` |
 | `TestValuesAreBees` | The PSS and tag body limits, the `GET /tags` default limit, the pin traversal concurrency, bee's API idle timeout (the proxy keeps its connections below it) and the CORS header list |
 | `TestBeeFuncsUnchanged` | A fingerprint of each bee handler the envelope copies or mirrors (57, comments aside). When one fails, port bee's change to the envelope code it names, then pin the fingerprint it prints. Functions those handlers call are not covered |
+| `TestCopiedPackagesUnchanged` | Every envelope copy of a bee package (`pkg/jsonhttp`, `file`, `manifest`, `feeds`, `replicas`, `traversal`, the trojan files of `pss`, `bigint`, `resolver`, `log/httpaccess`, `encryption/store`, `encryption/elgamal`) is bee's, comments, the copy note and import grouping aside. A file bee adds or removes fails too. `pkg/file/splitter` and `pkg/file/addresses` are not copied |
+| `TestCopiedHeaderConstantsUnchanged` | Every header-name constant in bee's `pkg/api` is in `internal/envapi/headers.go` with the same value |
 
 What the bee tests check for the envelope, besides `Get`/`Put` themselves:
 

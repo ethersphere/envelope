@@ -18,12 +18,11 @@ import (
 	"testing"
 	"time"
 
-	beeapi "github.com/ethersphere/bee/v2/pkg/api"
 	"github.com/ethersphere/bee/v2/pkg/crypto"
 	"github.com/ethersphere/bee/v2/pkg/node"
-	"github.com/ethersphere/bee/v2/pkg/pss"
 	"github.com/ethersphere/bee/v2/pkg/swarm"
 	"github.com/ethersphere/bee/v2/pkg/topology"
+	"github.com/ethersphere/envelope/pkg/pss"
 )
 
 // selfChunks is a node service whose receipts name the node itself, as for
@@ -65,7 +64,7 @@ func pssPost(t *testing.T, u, batch, body string) tagsResp {
 	t.Helper()
 	h := map[string]string{}
 	if batch != "" {
-		h[beeapi.SwarmPostageBatchIdHeader] = batch
+		h[SwarmPostageBatchIdHeader] = batch
 	}
 	return tagsDo(t, http.MethodPost, u, strings.NewReader(body), h)
 }
@@ -257,7 +256,7 @@ func TestPSSSendForwarded(t *testing.T) {
 				bee.method = ""
 				h := map[string]string{}
 				if q.batch != "" {
-					h[beeapi.SwarmPostageBatchIdHeader] = q.batch
+					h[SwarmPostageBatchIdHeader] = q.batch
 				}
 				r := tagsDo(t, q.method, env+q.path, bytes.NewReader([]byte(q.body)), h)
 				if r.header.Get("X-From-Bee") != "yes" || bee.method != q.method {

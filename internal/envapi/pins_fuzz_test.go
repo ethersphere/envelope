@@ -12,9 +12,8 @@ import (
 	"strconv"
 	"testing"
 
-	beeapi "github.com/ethersphere/bee/v2/pkg/api"
-	"github.com/ethersphere/bee/v2/pkg/file/redundancy"
 	"github.com/ethersphere/bee/v2/pkg/swarm"
+	"github.com/ethersphere/envelope/pkg/file/redundancy"
 )
 
 // FuzzInProcessPins feeds /pins/{reference}, /pins and /pins/check requests
@@ -46,7 +45,7 @@ func FuzzInProcessPins(f *testing.F) {
 		r.URL.RawQuery = rawQuery
 		r.SetPathValue("reference", reference)
 		if level != "-" {
-			r.Header.Set(beeapi.SwarmRedundancyLevelHeader, level)
+			r.Header.Set(SwarmRedundancyLevelHeader, level)
 		}
 
 		if req, ok := api.inProcessPin(r); ok {

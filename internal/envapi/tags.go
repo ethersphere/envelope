@@ -13,10 +13,10 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/ethersphere/bee/v2/pkg/jsonhttp"
 	"github.com/ethersphere/bee/v2/pkg/storage"
 	"github.com/ethersphere/bee/v2/pkg/storer"
 	"github.com/ethersphere/bee/v2/pkg/swarm"
+	"github.com/ethersphere/envelope/pkg/jsonhttp"
 )
 
 // The tag API is served over the node's upload store (node.Uploads), where

@@ -14,10 +14,9 @@ import (
 	"testing"
 
 	"github.com/ethersphere/bee/v2/pkg/accesscontrol"
-	beeapi "github.com/ethersphere/bee/v2/pkg/api"
 	"github.com/ethersphere/bee/v2/pkg/crypto"
-	"github.com/ethersphere/bee/v2/pkg/pss"
 	"github.com/ethersphere/bee/v2/pkg/swarm"
+	"github.com/ethersphere/envelope/pkg/pss"
 )
 
 // FuzzInProcessBytesGetACT feeds GET /bytes/{address} requests with ACT
@@ -55,13 +54,13 @@ func FuzzInProcessBytesGetACT(f *testing.F) {
 		r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/bytes/x", nil)
 		r.SetPathValue("address", address)
 		if sendPublisher {
-			r.Header.Set(beeapi.SwarmActPublisherHeader, publisher)
+			r.Header.Set(SwarmActPublisherHeader, publisher)
 		}
 		if sendHistory {
-			r.Header.Set(beeapi.SwarmActHistoryAddressHeader, history)
+			r.Header.Set(SwarmActHistoryAddressHeader, history)
 		}
 		if sendTimestamp {
-			r.Header.Set(beeapi.SwarmActTimestampHeader, timestamp)
+			r.Header.Set(SwarmActTimestampHeader, timestamp)
 		}
 
 		req, ok := api.inProcessBytesGet(r)

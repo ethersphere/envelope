@@ -12,11 +12,10 @@ import (
 	"strings"
 	"testing"
 
-	beeapi "github.com/ethersphere/bee/v2/pkg/api"
 	"github.com/ethersphere/bee/v2/pkg/crypto"
 	"github.com/ethersphere/bee/v2/pkg/node"
-	"github.com/ethersphere/bee/v2/pkg/pss"
 	"github.com/ethersphere/bee/v2/pkg/swarm"
+	"github.com/ethersphere/envelope/pkg/pss"
 )
 
 // FuzzInProcessPSSSend feeds POST /pss/send/{topic}/{targets} requests to
@@ -50,7 +49,7 @@ func FuzzInProcessPSSSend(f *testing.F) {
 		r.ContentLength = contentLength
 		r.SetPathValue("topic", topic)
 		r.SetPathValue("targets", targets)
-		r.Header.Set(beeapi.SwarmPostageBatchIdHeader, batchID)
+		r.Header.Set(SwarmPostageBatchIdHeader, batchID)
 
 		req, ok := api.inProcessPSSSend(r)
 		if !ok {

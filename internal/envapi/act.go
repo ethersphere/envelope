@@ -13,16 +13,15 @@ import (
 	"strconv"
 
 	"github.com/ethersphere/bee/v2/pkg/accesscontrol"
-	beeapi "github.com/ethersphere/bee/v2/pkg/api"
-	"github.com/ethersphere/bee/v2/pkg/file/loadsave"
-	"github.com/ethersphere/bee/v2/pkg/file/pipeline"
-	"github.com/ethersphere/bee/v2/pkg/file/pipeline/builder"
-	"github.com/ethersphere/bee/v2/pkg/file/redundancy"
-	"github.com/ethersphere/bee/v2/pkg/jsonhttp"
-	"github.com/ethersphere/bee/v2/pkg/pss"
 	"github.com/ethersphere/bee/v2/pkg/storage"
 	"github.com/ethersphere/bee/v2/pkg/swarm"
 	"github.com/ethersphere/bee/v2/pkg/topology"
+	"github.com/ethersphere/envelope/pkg/file/loadsave"
+	"github.com/ethersphere/envelope/pkg/file/pipeline"
+	"github.com/ethersphere/envelope/pkg/file/pipeline/builder"
+	"github.com/ethersphere/envelope/pkg/file/redundancy"
+	"github.com/ethersphere/envelope/pkg/jsonhttp"
+	"github.com/ethersphere/envelope/pkg/pss"
 )
 
 // Bee's messages for ACT.
@@ -52,20 +51,20 @@ type actDownload struct {
 func parseACTDownload(r *http.Request) (act *actDownload, ok bool) {
 	ok = true
 	timestamp := accesscontrol.LatestTimestamp
-	if _, present := r.Header[beeapi.SwarmActTimestampHeader]; present {
-		v, err := strconv.ParseInt(r.Header.Get(beeapi.SwarmActTimestampHeader), 10, 64)
+	if _, present := r.Header[SwarmActTimestampHeader]; present {
+		v, err := strconv.ParseInt(r.Header.Get(SwarmActTimestampHeader), 10, 64)
 		ok = ok && err == nil
 		timestamp = v
 	}
 	var publisher *ecdsa.PublicKey
-	if _, present := r.Header[beeapi.SwarmActPublisherHeader]; present {
-		k, err := pss.ParseRecipient(r.Header.Get(beeapi.SwarmActPublisherHeader))
+	if _, present := r.Header[SwarmActPublisherHeader]; present {
+		k, err := pss.ParseRecipient(r.Header.Get(SwarmActPublisherHeader))
 		ok = ok && err == nil
 		publisher = k
 	}
 	var history *swarm.Address
-	if _, present := r.Header[beeapi.SwarmActHistoryAddressHeader]; present {
-		a, err := swarm.ParseHexAddress(r.Header.Get(beeapi.SwarmActHistoryAddressHeader))
+	if _, present := r.Header[SwarmActHistoryAddressHeader]; present {
+		a, err := swarm.ParseHexAddress(r.Header.Get(SwarmActHistoryAddressHeader))
 		ok = ok && err == nil
 		history = &a
 	}

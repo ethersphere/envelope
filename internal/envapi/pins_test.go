@@ -18,13 +18,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ethersphere/bee/v2/pkg/file/redundancy"
 	"github.com/ethersphere/bee/v2/pkg/log"
 	batchstoremock "github.com/ethersphere/bee/v2/pkg/postage/batchstore/mock"
 	stabilmock "github.com/ethersphere/bee/v2/pkg/stabilization/mock"
 	"github.com/ethersphere/bee/v2/pkg/storer"
 	"github.com/ethersphere/bee/v2/pkg/swarm"
 	topologymock "github.com/ethersphere/bee/v2/pkg/topology/mock"
+	"github.com/ethersphere/envelope/pkg/file/redundancy"
 )
 
 // testPins is the node's pin store over bee's storer, with errors to inject

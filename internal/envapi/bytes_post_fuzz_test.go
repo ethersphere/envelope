@@ -14,9 +14,8 @@ import (
 	"strings"
 	"testing"
 
-	beeapi "github.com/ethersphere/bee/v2/pkg/api"
-	"github.com/ethersphere/bee/v2/pkg/file/redundancy"
 	"github.com/ethersphere/bee/v2/pkg/node"
+	"github.com/ethersphere/envelope/pkg/file/redundancy"
 )
 
 // FuzzInProcessBytesPost feeds POST /bytes headers to inProcessBytesPost,
@@ -54,14 +53,14 @@ func FuzzInProcessBytesPost(f *testing.F) {
 		r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/bytes", bytes.NewReader(body))
 		sent := map[string]string{}
 		for name, v := range map[string]string{
-			beeapi.SwarmPostageBatchIdHeader:    batchH,
-			beeapi.SwarmDeferredUploadHeader:    deferredH,
-			beeapi.SwarmPinHeader:               pinH,
-			beeapi.SwarmActHeader:               actH,
-			beeapi.SwarmEncryptHeader:           encryptH,
-			beeapi.SwarmTagHeader:               tagH,
-			beeapi.SwarmActHistoryAddressHeader: historyH,
-			beeapi.SwarmRedundancyLevelHeader:   levelH,
+			SwarmPostageBatchIdHeader:    batchH,
+			SwarmDeferredUploadHeader:    deferredH,
+			SwarmPinHeader:               pinH,
+			SwarmActHeader:               actH,
+			SwarmEncryptHeader:           encryptH,
+			SwarmTagHeader:               tagH,
+			SwarmActHistoryAddressHeader: historyH,
+			SwarmRedundancyLevelHeader:   levelH,
 		} {
 			if strings.HasPrefix(v, "-") || !isValidHeaderValue(v) {
 				continue
@@ -89,24 +88,24 @@ func FuzzInProcessBytesPost(f *testing.F) {
 			}
 			return b, true
 		}
-		deferred, present := parseBool(beeapi.SwarmDeferredUploadHeader)
-		pin, _ := parseBool(beeapi.SwarmPinHeader)
+		deferred, present := parseBool(SwarmDeferredUploadHeader)
+		pin, _ := parseBool(SwarmPinHeader)
 		if wantStored := deferred || !present || pin; req.stored != wantStored || req.pin != pin {
 			t.Fatalf("stored %t, pin %t; want %t, %t (deferred %q, pin %q)", req.stored, req.pin, wantStored, pin,
-				sent[beeapi.SwarmDeferredUploadHeader], sent[beeapi.SwarmPinHeader])
+				sent[SwarmDeferredUploadHeader], sent[SwarmPinHeader])
 		}
-		if b, _ := parseBool(beeapi.SwarmActHeader); b {
+		if b, _ := parseBool(SwarmActHeader); b {
 			t.Fatal("took an ACT upload")
 		}
-		if b, _ := parseBool(beeapi.SwarmEncryptHeader); b != req.encrypt {
+		if b, _ := parseBool(SwarmEncryptHeader); b != req.encrypt {
 			t.Fatalf("encrypt = %t, want %t", req.encrypt, b)
 		}
-		want, err := hex.DecodeString(sent[beeapi.SwarmPostageBatchIdHeader])
+		want, err := hex.DecodeString(sent[SwarmPostageBatchIdHeader])
 		if err != nil || len(want) == 0 || !bytes.Equal(req.batchID, want) {
-			t.Fatalf("took batch header %q as batch %x", sent[beeapi.SwarmPostageBatchIdHeader], req.batchID)
+			t.Fatalf("took batch header %q as batch %x", sent[SwarmPostageBatchIdHeader], req.batchID)
 		}
 		var wantTag uint64
-		if v, present := sent[beeapi.SwarmTagHeader]; present {
+		if v, present := sent[SwarmTagHeader]; present {
 			tag, err := strconv.ParseUint(v, 10, 64)
 			if err != nil {
 				t.Fatalf("took tag %q, which bee refuses", v)
@@ -121,7 +120,7 @@ func FuzzInProcessBytesPost(f *testing.F) {
 		if !req.rLevel.Validate() {
 			t.Fatalf("took redundancy level %d", req.rLevel)
 		}
-		if _, present := sent[beeapi.SwarmRedundancyLevelHeader]; !present && req.rLevel != redundancy.DefaultUploadLevel {
+		if _, present := sent[SwarmRedundancyLevelHeader]; !present && req.rLevel != redundancy.DefaultUploadLevel {
 			t.Fatalf("redundancy level %d without the header, want bee's default", req.rLevel)
 		}
 	})

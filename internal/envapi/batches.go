@@ -11,10 +11,10 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/ethersphere/bee/v2/pkg/bigint"
-	"github.com/ethersphere/bee/v2/pkg/jsonhttp"
 	"github.com/ethersphere/bee/v2/pkg/postage"
 	"github.com/ethersphere/bee/v2/pkg/storage"
+	"github.com/ethersphere/envelope/pkg/bigint"
+	"github.com/ethersphere/envelope/pkg/jsonhttp"
 )
 
 // GET /batches, GET /batches/{batch_id} and PATCH /stamps/{batch_id} (the

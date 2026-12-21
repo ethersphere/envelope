@@ -12,16 +12,15 @@ import (
 	"net/http"
 	"strconv"
 
-	beeapi "github.com/ethersphere/bee/v2/pkg/api"
 	"github.com/ethersphere/bee/v2/pkg/cac"
 	"github.com/ethersphere/bee/v2/pkg/crypto"
-	"github.com/ethersphere/bee/v2/pkg/file/redundancy"
-	"github.com/ethersphere/bee/v2/pkg/jsonhttp"
 	"github.com/ethersphere/bee/v2/pkg/postage"
 	"github.com/ethersphere/bee/v2/pkg/pusher"
 	"github.com/ethersphere/bee/v2/pkg/soc"
 	"github.com/ethersphere/bee/v2/pkg/storage"
 	"github.com/ethersphere/bee/v2/pkg/swarm"
+	"github.com/ethersphere/envelope/pkg/file/redundancy"
+	"github.com/ethersphere/envelope/pkg/jsonhttp"
 )
 
 // inProcessSOCUpload reports whether a POST /soc/{owner}/{id} request is one
@@ -36,15 +35,15 @@ import (
 // service. Anything else goes to bee, which gives its own answer. It reads
 // the body; when it returns false, the request still carries the whole body.
 func (api *Api) inProcessSOCUpload(r *http.Request) (chunkUpload, bool) {
-	tag, _, ok := headerUint(r, beeapi.SwarmTagHeader)
+	tag, _, ok := headerUint(r, SwarmTagHeader)
 	if !ok {
 		return chunkUpload{}, false
 	}
-	pin, _, ok := headerBool(r, beeapi.SwarmPinHeader)
+	pin, _, ok := headerBool(r, SwarmPinHeader)
 	if !ok {
 		return chunkUpload{}, false
 	}
-	deferred, present, ok := headerBool(r, beeapi.SwarmDeferredUploadHeader)
+	deferred, present, ok := headerBool(r, SwarmDeferredUploadHeader)
 	if !ok {
 		return chunkUpload{}, false
 	}
@@ -123,7 +122,7 @@ func (api *Api) inProcessSOCGet(r *http.Request) (socGet, bool) {
 	if err != nil || len(id) == 0 {
 		return socGet{}, false
 	}
-	onlyRoot, _, ok := headerBool(r, beeapi.SwarmOnlyRootChunk)
+	onlyRoot, _, ok := headerBool(r, SwarmOnlyRootChunk)
 	if !ok {
 		return socGet{}, false
 	}
@@ -171,13 +170,13 @@ func (api *Api) socGetHandler(w http.ResponseWriter, r *http.Request, req socGet
 	wc := socCh.WrappedChunk()
 
 	additionalHeaders := http.Header{
-		beeapi.ContentTypeHeader:          {"application/octet-stream"},
-		beeapi.SwarmSocSignatureHeader:    {hex.EncodeToString(sig)},
-		beeapi.AccessControlExposeHeaders: {beeapi.SwarmSocSignatureHeader},
+		ContentTypeHeader:          {"application/octet-stream"},
+		SwarmSocSignatureHeader:    {hex.EncodeToString(sig)},
+		AccessControlExposeHeaders: {SwarmSocSignatureHeader},
 	}
 
 	if req.onlyRoot {
-		w.Header().Set(beeapi.ContentLengthHeader, strconv.Itoa(len(wc.Data())))
+		w.Header().Set(ContentLengthHeader, strconv.Itoa(len(wc.Data())))
 		for name, values := range additionalHeaders {
 			for _, value := range values {
 				w.Header().Add(name, value)
@@ -226,7 +225,7 @@ func (api *Api) socPostHandler(w http.ResponseWriter, r *http.Request, up chunkU
 	api.log().Debug("soc uploaded", "chunk_address", up.addr, "storer", receipt.Storer,
 		"storage_radius", receipt.StorageRadius)
 
-	w.Header().Set(beeapi.AccessControlExposeHeaders, beeapi.SwarmTagHeader)
+	w.Header().Set(AccessControlExposeHeaders, SwarmTagHeader)
 	jsonhttp.Created(w, struct {
 		Reference swarm.Address `json:"reference"`
 	}{Reference: up.addr})

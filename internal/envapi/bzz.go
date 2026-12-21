@@ -16,16 +16,15 @@ import (
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
-	beeapi "github.com/ethersphere/bee/v2/pkg/api"
-	"github.com/ethersphere/bee/v2/pkg/feeds"
-	"github.com/ethersphere/bee/v2/pkg/feeds/factory"
-	"github.com/ethersphere/bee/v2/pkg/file/loadsave"
-	"github.com/ethersphere/bee/v2/pkg/file/redundancy/getter"
-	"github.com/ethersphere/bee/v2/pkg/jsonhttp"
-	"github.com/ethersphere/bee/v2/pkg/manifest"
 	"github.com/ethersphere/bee/v2/pkg/storage"
 	"github.com/ethersphere/bee/v2/pkg/swarm"
 	"github.com/ethersphere/bee/v2/pkg/topology"
+	"github.com/ethersphere/envelope/pkg/feeds"
+	"github.com/ethersphere/envelope/pkg/feeds/factory"
+	"github.com/ethersphere/envelope/pkg/file/loadsave"
+	"github.com/ethersphere/envelope/pkg/file/redundancy/getter"
+	"github.com/ethersphere/envelope/pkg/jsonhttp"
+	"github.com/ethersphere/envelope/pkg/manifest"
 )
 
 // Feed manifest metadata keys, as bee names them (pkg/api/feed.go).
@@ -160,10 +159,10 @@ FETCH:
 				return
 			}
 
-			w.Header().Set(beeapi.SwarmFeedIndexHeader, hex.EncodeToString(curBytes))
-			w.Header().Set(beeapi.SwarmFeedResolvedVersionHeader, feedVer)
+			w.Header().Set(SwarmFeedIndexHeader, hex.EncodeToString(curBytes))
+			w.Header().Set(SwarmFeedResolvedVersionHeader, feedVer)
 			// Bee sets, not adds, this one here.
-			w.Header().Set(beeapi.AccessControlExposeHeaders, beeapi.SwarmFeedIndexHeader)
+			w.Header().Set(AccessControlExposeHeaders, SwarmFeedIndexHeader)
 			goto FETCH
 		}
 	}
@@ -234,10 +233,10 @@ func (api *Api) serveManifestEntry(w http.ResponseWriter, r *http.Request, req d
 	meta := entry.Metadata()
 	if fname, ok := meta[manifest.EntryMetadataFilenameKey]; ok {
 		fname = filepath.Base(fname) // only keep the file name
-		extra[beeapi.ContentDispositionHeader] = []string{fmt.Sprintf("inline; filename=\"%s\"", escapeQuotes(fname))}
+		extra[ContentDispositionHeader] = []string{fmt.Sprintf("inline; filename=\"%s\"", escapeQuotes(fname))}
 	}
 	if mimeType, ok := meta[manifest.EntryMetadataContentTypeKey]; ok {
-		extra[beeapi.ContentTypeHeader] = []string{mimeType}
+		extra[ContentTypeHeader] = []string{mimeType}
 		// Files uploaded in a collection with an unknown extension are stored
 		// with an empty type and served without one. Bee leaves those for the
 		// browser to sniff: with nosniff it would not load or render them.

@@ -12,7 +12,6 @@ import (
 	"strings"
 	"testing"
 
-	beeapi "github.com/ethersphere/bee/v2/pkg/api"
 	"github.com/ethersphere/bee/v2/pkg/node"
 	"github.com/ethersphere/bee/v2/pkg/swarm"
 )
@@ -47,13 +46,13 @@ func FuzzInProcessStampSign(f *testing.F) {
 		r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/envelope/x", nil)
 		r.SetPathValue("address", address)
 		if sendBatch {
-			r.Header.Set(beeapi.SwarmPostageBatchIdHeader, batchHeader)
+			r.Header.Set(SwarmPostageBatchIdHeader, batchHeader)
 		}
 
 		req, ok := api.inProcessStampSign(r)
 
 		wantAddr, addrErr := hex.DecodeString(address)
-		wantBatch, batchErr := hex.DecodeString(r.Header.Get(beeapi.SwarmPostageBatchIdHeader))
+		wantBatch, batchErr := hex.DecodeString(r.Header.Get(SwarmPostageBatchIdHeader))
 		want := addrErr == nil && len(wantAddr) == swarm.HashSize && batchErr == nil && len(wantBatch) == swarm.HashSize
 		if ok != want {
 			t.Fatalf("taken = %v for address %q, batch ID %q; want %v", ok, address, batchHeader, want)
