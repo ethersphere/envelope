@@ -11,7 +11,6 @@ import (
 	"strconv"
 	"testing"
 
-	beeapi "github.com/ethersphere/bee/v2/pkg/api"
 	"github.com/ethersphere/bee/v2/pkg/soc"
 )
 
@@ -49,10 +48,10 @@ func FuzzInProcessSOCGet(f *testing.F) {
 		r.SetPathValue("owner", owner)
 		r.SetPathValue("id", id)
 		if sendOnlyRoot {
-			r.Header.Set(beeapi.SwarmOnlyRootChunk, onlyRoot)
+			r.Header.Set(SwarmOnlyRootChunk, onlyRoot)
 		}
 		if sendCache {
-			r.Header.Set(beeapi.SwarmCacheHeader, cache)
+			r.Header.Set(SwarmCacheHeader, cache)
 		}
 
 		req, ok := api.inProcessSOCGet(r)

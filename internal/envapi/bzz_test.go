@@ -16,14 +16,14 @@ import (
 	"testing"
 
 	"github.com/ethersphere/bee/v2/pkg/crypto"
-	"github.com/ethersphere/bee/v2/pkg/feeds"
-	"github.com/ethersphere/bee/v2/pkg/feeds/sequence"
-	"github.com/ethersphere/bee/v2/pkg/file/loadsave"
-	"github.com/ethersphere/bee/v2/pkg/file/pipeline"
-	"github.com/ethersphere/bee/v2/pkg/file/pipeline/builder"
-	"github.com/ethersphere/bee/v2/pkg/file/redundancy"
-	"github.com/ethersphere/bee/v2/pkg/manifest"
 	"github.com/ethersphere/bee/v2/pkg/swarm"
+	"github.com/ethersphere/envelope/pkg/feeds"
+	"github.com/ethersphere/envelope/pkg/feeds/sequence"
+	"github.com/ethersphere/envelope/pkg/file/loadsave"
+	"github.com/ethersphere/envelope/pkg/file/pipeline"
+	"github.com/ethersphere/envelope/pkg/file/pipeline/builder"
+	"github.com/ethersphere/envelope/pkg/file/redundancy"
+	"github.com/ethersphere/envelope/pkg/manifest"
 )
 
 // siteFile is a file of a collection: its path in the manifest, its body and

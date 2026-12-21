@@ -9,10 +9,9 @@ import (
 	"errors"
 	"net/http"
 
-	beeapi "github.com/ethersphere/bee/v2/pkg/api"
-	"github.com/ethersphere/bee/v2/pkg/jsonhttp"
 	"github.com/ethersphere/bee/v2/pkg/postage"
 	"github.com/ethersphere/bee/v2/pkg/swarm"
+	"github.com/ethersphere/envelope/pkg/jsonhttp"
 )
 
 // POST /envelope/{address} with Swarm-Postage-Batch-Id signs a stamp for a
@@ -46,7 +45,7 @@ func (api *Api) inProcessStampSign(r *http.Request) (stampSignRequest, bool) {
 	if err != nil || len(addr) != swarm.HashSize {
 		return stampSignRequest{}, false
 	}
-	batchID, err := hex.DecodeString(r.Header.Get(beeapi.SwarmPostageBatchIdHeader))
+	batchID, err := hex.DecodeString(r.Header.Get(SwarmPostageBatchIdHeader))
 	if err != nil || len(batchID) != swarm.HashSize {
 		return stampSignRequest{}, false
 	}

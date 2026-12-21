@@ -16,17 +16,16 @@ import (
 	"strconv"
 
 	"github.com/ethersphere/bee/v2/pkg/accesscontrol"
-	beeapi "github.com/ethersphere/bee/v2/pkg/api"
 	"github.com/ethersphere/bee/v2/pkg/crypto"
-	"github.com/ethersphere/bee/v2/pkg/file"
-	"github.com/ethersphere/bee/v2/pkg/file/loadsave"
-	"github.com/ethersphere/bee/v2/pkg/file/pipeline"
-	"github.com/ethersphere/bee/v2/pkg/file/pipeline/builder"
-	"github.com/ethersphere/bee/v2/pkg/file/redundancy"
-	"github.com/ethersphere/bee/v2/pkg/jsonhttp"
-	"github.com/ethersphere/bee/v2/pkg/pss"
 	"github.com/ethersphere/bee/v2/pkg/storage"
 	"github.com/ethersphere/bee/v2/pkg/swarm"
+	"github.com/ethersphere/envelope/pkg/file"
+	"github.com/ethersphere/envelope/pkg/file/loadsave"
+	"github.com/ethersphere/envelope/pkg/file/pipeline"
+	"github.com/ethersphere/envelope/pkg/file/pipeline/builder"
+	"github.com/ethersphere/envelope/pkg/file/redundancy"
+	"github.com/ethersphere/envelope/pkg/jsonhttp"
+	"github.com/ethersphere/envelope/pkg/pss"
 )
 
 // msgGranteeList is bee's message when it can't create or update a grantee
@@ -83,23 +82,23 @@ func (api *Api) inProcessGranteeWrite(r *http.Request) (granteeWrite, bool) {
 		req.list = list
 	}
 
-	if _, present := r.Header[beeapi.SwarmPostageBatchIdHeader]; !present {
+	if _, present := r.Header[SwarmPostageBatchIdHeader]; !present {
 		return granteeWrite{}, false
 	}
-	batchID, err := hex.DecodeString(r.Header.Get(beeapi.SwarmPostageBatchIdHeader))
+	batchID, err := hex.DecodeString(r.Header.Get(SwarmPostageBatchIdHeader))
 	if err != nil || len(batchID) == 0 {
 		return granteeWrite{}, false
 	}
 	req.batchID = batchID
-	tag, _, ok := headerUint(r, beeapi.SwarmTagHeader)
+	tag, _, ok := headerUint(r, SwarmTagHeader)
 	if !ok {
 		return granteeWrite{}, false
 	}
-	pin, _, ok := headerBool(r, beeapi.SwarmPinHeader)
+	pin, _, ok := headerBool(r, SwarmPinHeader)
 	if !ok {
 		return granteeWrite{}, false
 	}
-	deferred, present, ok := headerBool(r, beeapi.SwarmDeferredUploadHeader)
+	deferred, present, ok := headerBool(r, SwarmDeferredUploadHeader)
 	if !ok {
 		return granteeWrite{}, false
 	}
@@ -111,8 +110,8 @@ func (api *Api) inProcessGranteeWrite(r *http.Request) (granteeWrite, bool) {
 		}
 		req.tag = tag
 	}
-	if _, present := r.Header[beeapi.SwarmActHistoryAddressHeader]; present {
-		history, err := swarm.ParseHexAddress(r.Header.Get(beeapi.SwarmActHistoryAddressHeader))
+	if _, present := r.Header[SwarmActHistoryAddressHeader]; present {
+		history, err := swarm.ParseHexAddress(r.Header.Get(SwarmActHistoryAddressHeader))
 		if err != nil {
 			return granteeWrite{}, false
 		}
@@ -121,8 +120,8 @@ func (api *Api) inProcessGranteeWrite(r *http.Request) (granteeWrite, bool) {
 		return granteeWrite{}, false
 	}
 	req.rLevel = redundancy.DefaultUploadLevel
-	if _, present := r.Header[beeapi.SwarmRedundancyLevelHeader]; present {
-		n, err := strconv.ParseUint(r.Header.Get(beeapi.SwarmRedundancyLevelHeader), 10, 8)
+	if _, present := r.Header[SwarmRedundancyLevelHeader]; present {
+		n, err := strconv.ParseUint(r.Header.Get(SwarmRedundancyLevelHeader), 10, 8)
 		l := redundancy.Level(n)
 		if err != nil || !l.Validate() {
 			return granteeWrite{}, false
@@ -152,11 +151,11 @@ func (api *Api) inProcessGranteeGet(r *http.Request) (granteeRead, bool) {
 		return granteeRead{}, false
 	}
 	req := granteeRead{list: list, rLevel: redundancy.DefaultDownloadLevel}
-	if cache, present, ok := headerBool(r, beeapi.SwarmCacheHeader); !ok || present && !cache {
+	if cache, present, ok := headerBool(r, SwarmCacheHeader); !ok || present && !cache {
 		return granteeRead{}, false
 	}
-	if _, present := r.Header[beeapi.SwarmRedundancyLevelHeader]; present {
-		n, err := strconv.ParseUint(r.Header.Get(beeapi.SwarmRedundancyLevelHeader), 10, 8)
+	if _, present := r.Header[SwarmRedundancyLevelHeader]; present {
+		n, err := strconv.ParseUint(r.Header.Get(SwarmRedundancyLevelHeader), 10, 8)
 		l := redundancy.Level(n)
 		if err != nil || !l.Validate() {
 			return granteeRead{}, false

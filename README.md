@@ -46,9 +46,18 @@ a newer bee, push the bee change first, then put its commit in `BEE_COMMIT`
 in the same pull request as the envelope change that needs it.
 
 The envelope answers as bee's API does, so it copies bee's messages, limits
-and handlers. The tests in `internal/envapi/beecopy_test.go` read bee's source
-and fail after a bump that changes what the envelope copied: they name the bee
-function, message or value and the envelope code to update.
+and handlers. The JSON helpers in `pkg/jsonhttp`, the header names in
+`internal/envapi/headers.go`, and the envelope-layer packages under `pkg`
+(`file`, `manifest`, `feeds`, `replicas`, `traversal`, the trojan half of
+`pss`, `bigint`, `resolver`, `log/httpaccess`, `encryption/store` and
+`encryption/elgamal`) are copies of bee's, so the envelope API does not
+import those bee packages. `pkg/encryption` itself stays in bee: the node's
+storer still reads `encryption.ReferenceSize`. `node.Stewardship` takes
+bee's `redundancy.Level`, so the stewardship check converts the envelope's
+copy of that type. The tests in `internal/envapi/beecopy_test.go` read bee's
+source and fail after a bump that changes what the envelope copied: they
+name the bee function, message, value or copied file and the envelope code
+to update.
 
 ## Build and run
 
@@ -140,5 +149,7 @@ bee's exclusions. Its dependencies still have to be added to `go.mod`.
 | `cmd/envelope` | `main` and the `cmd` package that builds the command line on top of bee's |
 | `internal/envapi` | the envelope's HTTP API: proxy to bee and in-process routes |
 | `internal/stamping` | opens the node's stamping state (stamper store and stamp issuers) for bee and the envelope |
+| `pkg/jsonhttp` | bee's JSON HTTP helpers, copied so the envelope API no longer imports bee's `pkg/jsonhttp` |
+| `pkg/file`, `pkg/manifest`, `pkg/feeds`, `pkg/replicas`, `pkg/traversal`, `pkg/pss`, `pkg/bigint`, `pkg/resolver`, `pkg/log/httpaccess`, `pkg/encryption/store`, `pkg/encryption/elgamal` | bee envelope-layer packages, copied so the envelope API uses its own copies |
 | `docs` | how to run and test |
 | `scripts` | `stamping-check.sh`: checks the envelope's stamping by hand against a running node (dev chain or testnet) |

@@ -14,7 +14,6 @@ import (
 	"strings"
 	"testing"
 
-	beeapi "github.com/ethersphere/bee/v2/pkg/api"
 	"github.com/ethersphere/bee/v2/pkg/cac"
 	"github.com/ethersphere/bee/v2/pkg/node"
 	"github.com/ethersphere/bee/v2/pkg/postage"
@@ -75,13 +74,13 @@ func FuzzInProcessUpload(f *testing.F) {
 		}
 		r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/chunks", bytes.NewReader(body))
 		if sendStamp {
-			r.Header.Set(beeapi.SwarmPostageStampHeader, stampHeader)
+			r.Header.Set(SwarmPostageStampHeader, stampHeader)
 		}
 		if sendBatch {
-			r.Header.Set(beeapi.SwarmPostageBatchIdHeader, batchHeader)
+			r.Header.Set(SwarmPostageBatchIdHeader, batchHeader)
 		}
 		if sendTag {
-			r.Header.Set(beeapi.SwarmTagHeader, tagHeader)
+			r.Header.Set(SwarmTagHeader, tagHeader)
 		}
 
 		up, ok := api.inProcessUpload(r)

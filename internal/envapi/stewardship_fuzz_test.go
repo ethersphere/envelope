@@ -13,10 +13,9 @@ import (
 	"strings"
 	"testing"
 
-	beeapi "github.com/ethersphere/bee/v2/pkg/api"
-	"github.com/ethersphere/bee/v2/pkg/file/redundancy"
 	"github.com/ethersphere/bee/v2/pkg/node"
 	"github.com/ethersphere/bee/v2/pkg/swarm"
+	"github.com/ethersphere/envelope/pkg/file/redundancy"
 )
 
 // FuzzInProcessStewardship feeds /stewardship/{address} requests to
@@ -58,10 +57,10 @@ func FuzzInProcessStewardship(f *testing.F) {
 		r.Method = method
 		r.SetPathValue("address", address)
 		if sendBatch {
-			r.Header.Set(beeapi.SwarmPostageBatchIdHeader, batchHeader)
+			r.Header.Set(SwarmPostageBatchIdHeader, batchHeader)
 		}
 		if sendLevel {
-			r.Header.Set(beeapi.SwarmRedundancyLevelHeader, level)
+			r.Header.Set(SwarmRedundancyLevelHeader, level)
 		}
 
 		req, ok := api.inProcessStewardship(r)

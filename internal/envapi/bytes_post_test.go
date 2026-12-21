@@ -24,14 +24,14 @@ import (
 	"time"
 
 	"github.com/ethersphere/bee/v2/pkg/cac"
-	"github.com/ethersphere/bee/v2/pkg/file/joiner"
-	"github.com/ethersphere/bee/v2/pkg/file/pipeline/builder"
-	"github.com/ethersphere/bee/v2/pkg/file/redundancy"
 	"github.com/ethersphere/bee/v2/pkg/node"
 	"github.com/ethersphere/bee/v2/pkg/postage"
 	"github.com/ethersphere/bee/v2/pkg/pusher"
 	"github.com/ethersphere/bee/v2/pkg/storage"
 	"github.com/ethersphere/bee/v2/pkg/swarm"
+	"github.com/ethersphere/envelope/pkg/file/joiner"
+	"github.com/ethersphere/envelope/pkg/file/pipeline/builder"
+	"github.com/ethersphere/envelope/pkg/file/redundancy"
 )
 
 // postBytes posts body to POST /bytes (or another path) with the headers.

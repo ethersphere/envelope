@@ -496,7 +496,7 @@ func TestValuesAreBees(t *testing.T) {
 		list := func(s string) []string {
 			var out []string
 			for _, e := range strings.Split(s, ",") {
-				if e = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(e), "beeapi.")); e != "" {
+				if e = strings.TrimSpace(e); e != "" {
 					out = append(out, e)
 				}
 			}
@@ -677,4 +677,298 @@ func TestBeeFuncsUnchanged(t *testing.T) {
 			t.Errorf("bee's %s changed in %s: port the change to the envelope's %s, then set its fingerprint to %q", f.fn, f.file, f.copy, got)
 		}
 	}
+}
+
+const (
+	beeModule      = "github.com/ethersphere/bee/v2/"
+	envelopeModule = "github.com/ethersphere/envelope/"
+)
+
+// copiedImportPrefixes are the bee packages copied into the envelope. A
+// copied file's imports of these packages are rewritten before the
+// comparison. pkg/encryption itself is not copied: storer still reads its
+// ReferenceSize, so the copies keep importing bee's encryption.
+var copiedImportPrefixes = []string{
+	"pkg/encryption/store",
+	"pkg/encryption/elgamal",
+	"pkg/file/redundancy/getter",
+	"pkg/file/pipeline/builder",
+	"pkg/file/pipeline/encryption",
+	"pkg/file/pipeline/feeder",
+	"pkg/file/pipeline/hashtrie",
+	"pkg/file/pipeline/store",
+	"pkg/file/pipeline/bmt",
+	"pkg/file/pipeline/mock",
+	"pkg/file/pipeline",
+	"pkg/file/redundancy",
+	"pkg/file/loadsave",
+	"pkg/file/joiner",
+	"pkg/file/testing",
+	"pkg/file",
+	"pkg/manifest/mantaray",
+	"pkg/manifest/simple",
+	"pkg/manifest",
+	"pkg/feeds/factory",
+	"pkg/feeds/sequence",
+	"pkg/feeds/testing",
+	"pkg/feeds",
+	"pkg/replicas",
+	"pkg/traversal",
+	"pkg/resolver/client/ens",
+	"pkg/resolver/client/mock",
+	"pkg/resolver/client",
+	"pkg/resolver/cidv1",
+	"pkg/resolver/mock",
+	"pkg/resolver/multiresolver",
+	"pkg/resolver",
+	"pkg/log/httpaccess",
+	"pkg/bigint",
+	"pkg/pss",
+	"pkg/jsonhttp",
+}
+
+// copiedTrees are the bee package trees copied whole, tests included.
+// pkg/file/splitter and pkg/file/addresses are left in bee: neither the
+// envelope nor the copied packages import them.
+var copiedTrees = []string{
+	"pkg/bigint",
+	"pkg/file",
+	"pkg/manifest",
+	"pkg/feeds",
+	"pkg/replicas",
+	"pkg/traversal",
+	"pkg/resolver",
+	"pkg/log/httpaccess",
+	"pkg/encryption/store",
+	"pkg/encryption/elgamal",
+	"pkg/jsonhttp",
+}
+
+// copiedPSS are the trojan files of bee's pkg/pss. The service in pss.go
+// sends through pushsync and stays in bee. Tests that construct that
+// service are not copied.
+var copiedPSS = []string{
+	"trojan.go",
+	"trojan_test.go",
+	"recipient_fuzz_test.go",
+	"mining_test.go",
+	"export_test.go",
+	"main_test.go",
+}
+
+// TestCopiedPackagesUnchanged checks that every envelope copy of a bee
+// package is bee's at the local bee tree, comments and the copy note aside.
+// A file bee adds or removes fails too.
+func TestCopiedPackagesUnchanged(t *testing.T) {
+	bee := beeDir(t)
+	envelope := filepath.Join("..", "..")
+	for _, tree := range copiedTrees {
+		beeRoot := filepath.Join(bee, tree)
+		for _, beePath := range goFiles(t, beeRoot) {
+			rel, err := filepath.Rel(bee, beePath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if skipCopied(rel) {
+				continue
+			}
+			t.Run(rel, func(t *testing.T) {
+				theirs := printedGo(t, beePath)
+				ours := printedGo(t, filepath.Join(envelope, rel))
+				if theirs != ours {
+					t.Errorf("bee's %s changed: port the change to the envelope's %s", rel, rel)
+				}
+			})
+		}
+		envRoot := filepath.Join(envelope, tree)
+		for _, envPath := range goFiles(t, envRoot) {
+			rel, err := filepath.Rel(envelope, envPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if skipCopied(rel) {
+				continue
+			}
+			if _, err := os.Stat(filepath.Join(bee, rel)); err != nil {
+				t.Errorf("the envelope has %s, which bee no longer has: drop the copy", rel)
+			}
+		}
+	}
+	for _, name := range copiedPSS {
+		rel := filepath.Join("pkg", "pss", name)
+		t.Run(rel, func(t *testing.T) {
+			theirs := printedGo(t, filepath.Join(bee, rel))
+			ours := printedGo(t, filepath.Join(envelope, rel))
+			if theirs != ours {
+				t.Errorf("bee's %s changed: port the change to the envelope's %s", rel, rel)
+			}
+		})
+	}
+}
+
+func skipCopied(rel string) bool {
+	rel = filepath.ToSlash(rel)
+	return strings.HasPrefix(rel, "pkg/file/splitter/") || strings.HasPrefix(rel, "pkg/file/addresses/")
+}
+
+// rewriteCopiedImports points bee imports of copied packages at the envelope
+// copy, so a bee file can be compared with that copy.
+func rewriteCopiedImports(src []byte) []byte {
+	for _, prefix := range copiedImportPrefixes {
+		src = bytes.ReplaceAll(src, []byte(beeModule+prefix), []byte(envelopeModule+prefix))
+	}
+	return src
+}
+
+// printedGo returns a Go file printed without comments. Imports of copied
+// packages are rewritten from bee to the envelope, so a bee file and its
+// copy print the same.
+func printedGo(t *testing.T, path string) string {
+	t.Helper()
+	src := rewriteCopiedImports(readGo(t, path))
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, path, src, 0)
+	if err != nil {
+		t.Fatalf("parse %s: %v", path, err)
+	}
+	// gofumpt regroups imports once a bee path becomes an envelope path.
+	// The comparison is of the code, not of that grouping.
+	sortImports(file)
+	var b strings.Builder
+	if err := printer.Fprint(&b, fset, file); err != nil {
+		t.Fatal(err)
+	}
+	return b.String()
+}
+
+func sortImports(file *ast.File) {
+	for _, decl := range file.Decls {
+		gen, ok := decl.(*ast.GenDecl)
+		if !ok || gen.Tok != token.IMPORT {
+			continue
+		}
+		slices.SortFunc(gen.Specs, func(a, b ast.Spec) int {
+			return strings.Compare(a.(*ast.ImportSpec).Path.Value, b.(*ast.ImportSpec).Path.Value)
+		})
+	}
+	// One import declaration, so a regrouped block prints like the original.
+	var specs []ast.Spec
+	var kept []ast.Decl
+	for _, decl := range file.Decls {
+		gen, ok := decl.(*ast.GenDecl)
+		if ok && gen.Tok == token.IMPORT {
+			specs = append(specs, gen.Specs...)
+			continue
+		}
+		kept = append(kept, decl)
+	}
+	if len(specs) > 0 {
+		slices.SortFunc(specs, func(a, b ast.Spec) int {
+			return strings.Compare(a.(*ast.ImportSpec).Path.Value, b.(*ast.ImportSpec).Path.Value)
+		})
+		// Drop source positions so printer does not keep the original
+		// blank lines between import groups.
+		for _, spec := range specs {
+			imp := spec.(*ast.ImportSpec)
+			imp.Path.ValuePos = token.NoPos
+			imp.EndPos = token.NoPos
+			if imp.Name != nil {
+				imp.Name.NamePos = token.NoPos
+			}
+		}
+		file.Decls = append([]ast.Decl{&ast.GenDecl{Tok: token.IMPORT, Lparen: 1, Specs: specs}}, kept...)
+	}
+}
+
+// goFiles lists the Go files under dir, including subdirectories.
+func goFiles(t *testing.T, dir string) []string {
+	t.Helper()
+	var out []string
+	err := filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if !d.IsDir() && strings.HasSuffix(path, ".go") {
+			out = append(out, path)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// TestCopiedHeaderConstantsUnchanged checks that every header-name constant
+// in bee's pkg/api is the envelope's, with the same value. A name bee adds,
+// drops or rewrites fails here.
+func TestCopiedHeaderConstantsUnchanged(t *testing.T) {
+	theirs := headerConstants(t, filepath.Join(beeDir(t), "pkg", "api", "api.go"))
+	ours := headerConstants(t, "headers.go")
+	if len(theirs) < 40 {
+		t.Fatalf("found %d header constants in bee's pkg/api: the parser misses them", len(theirs))
+	}
+	for name, want := range theirs {
+		got, ok := ours[name]
+		if !ok {
+			t.Errorf("bee's pkg/api has header constant %s = %q: copy it to headers.go", name, want)
+			continue
+		}
+		if got != want {
+			t.Errorf("bee's %s is now %q, the envelope's is %q: port the change to headers.go", name, want, got)
+		}
+	}
+	for name := range ours {
+		if _, ok := theirs[name]; !ok {
+			t.Errorf("the envelope has header constant %s that bee's pkg/api no longer has: drop it from headers.go", name)
+		}
+	}
+}
+
+// headerConstants returns the exported string constants of a Go file whose
+// names end in Header, plus SwarmOnlyRootChunk, which bee names without that
+// suffix. Unexported names such as bee's secFetchSiteHeader are not part of
+// the API surface the envelope copied.
+func headerConstants(t *testing.T, path string) map[string]string {
+	t.Helper()
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, path, readGo(t, path), 0)
+	if err != nil {
+		t.Fatalf("parse %s: %v", path, err)
+	}
+	out := make(map[string]string)
+	for _, d := range file.Decls {
+		g, ok := d.(*ast.GenDecl)
+		if !ok || g.Tok != token.CONST {
+			continue
+		}
+		for _, s := range g.Specs {
+			v, ok := s.(*ast.ValueSpec)
+			if !ok {
+				continue
+			}
+			for i, name := range v.Names {
+				if !isHeaderConst(name.Name) || i >= len(v.Values) {
+					continue
+				}
+				lit, ok := v.Values[i].(*ast.BasicLit)
+				if !ok || lit.Kind != token.STRING {
+					continue
+				}
+				val, err := strconv.Unquote(lit.Value)
+				if err != nil {
+					t.Fatalf("%s: %s: %v", path, name.Name, err)
+				}
+				out[name.Name] = val
+			}
+		}
+	}
+	return out
+}
+
+func isHeaderConst(name string) bool {
+	if name == "" || name[0] < 'A' || name[0] > 'Z' {
+		return false
+	}
+	return strings.HasSuffix(name, "Header") || name == "SwarmOnlyRootChunk"
 }

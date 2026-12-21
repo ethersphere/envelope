@@ -12,16 +12,15 @@ import (
 	"strconv"
 	"time"
 
-	beeapi "github.com/ethersphere/bee/v2/pkg/api"
-	"github.com/ethersphere/bee/v2/pkg/file"
-	"github.com/ethersphere/bee/v2/pkg/file/joiner"
-	"github.com/ethersphere/bee/v2/pkg/file/redundancy"
-	"github.com/ethersphere/bee/v2/pkg/file/redundancy/getter"
-	"github.com/ethersphere/bee/v2/pkg/jsonhttp"
 	"github.com/ethersphere/bee/v2/pkg/node"
 	"github.com/ethersphere/bee/v2/pkg/storage"
 	"github.com/ethersphere/bee/v2/pkg/swarm"
 	"github.com/ethersphere/bee/v2/pkg/topology"
+	"github.com/ethersphere/envelope/pkg/file"
+	"github.com/ethersphere/envelope/pkg/file/joiner"
+	"github.com/ethersphere/envelope/pkg/file/redundancy"
+	"github.com/ethersphere/envelope/pkg/file/redundancy/getter"
+	"github.com/ethersphere/envelope/pkg/jsonhttp"
 	"github.com/ethersphere/langos"
 )
 
@@ -130,33 +129,33 @@ func parseDownloadHeaders(r *http.Request, req *download) bool {
 		}
 		return r.Header.Get(name), true
 	}
-	if v, present := header(beeapi.SwarmCacheHeader); present {
+	if v, present := header(SwarmCacheHeader); present {
 		b, err := strconv.ParseBool(v)
 		ok = ok && err == nil && b
 	}
-	if v, present := header(beeapi.SwarmRedundancyLevelHeader); present {
+	if v, present := header(SwarmRedundancyLevelHeader); present {
 		n, err := strconv.ParseUint(v, 10, 8)
 		l := redundancy.Level(n)
 		ok = ok && err == nil && l.Validate()
 		req.rLevel = l
 	}
-	if v, present := header(beeapi.SwarmRedundancyStrategyHeader); present {
+	if v, present := header(SwarmRedundancyStrategyHeader); present {
 		n, err := strconv.ParseUint(v, 10, 8)
 		ok = ok && err == nil
 		s := getter.Strategy(n)
 		req.strategy = &s
 	}
-	if v, present := header(beeapi.SwarmRedundancyFallbackModeHeader); present {
+	if v, present := header(SwarmRedundancyFallbackModeHeader); present {
 		b, err := strconv.ParseBool(v)
 		ok = ok && err == nil
 		req.fallback = &b
 	}
-	if v, present := header(beeapi.SwarmChunkRetrievalTimeoutHeader); present {
+	if v, present := header(SwarmChunkRetrievalTimeoutHeader); present {
 		_, err := time.ParseDuration(v)
 		ok = ok && err == nil
 		req.timeout = &v
 	}
-	if v, present := header(beeapi.SwarmLookAheadBufferSizeHeader); present {
+	if v, present := header(SwarmLookAheadBufferSizeHeader); present {
 		n, err := strconv.ParseInt(v, 10, 64)
 		ok = ok && err == nil && n >= 0 && n <= maxLookaheadBufferSize
 		size := int(n)
@@ -192,7 +191,7 @@ func (api *Api) bytesGetHandler(w http.ResponseWriter, r *http.Request, req down
 			return
 		}
 	}
-	api.serveJoined(w, r, req, reference, http.Header{beeapi.ContentTypeHeader: {"application/octet-stream"}}, true, nil)
+	api.serveJoined(w, r, req, reference, http.Header{ContentTypeHeader: {"application/octet-stream"}}, true, nil)
 }
 
 // serveJoined mirrors bee's downloadHandler: it joins the data at reference
@@ -244,11 +243,11 @@ func (api *Api) serveJoined(w http.ResponseWriter, r *http.Request, req download
 		}
 	}
 	if etag {
-		w.Header().Set(beeapi.ETagHeader, fmt.Sprintf("%q", reference))
+		w.Header().Set(ETagHeader, fmt.Sprintf("%q", reference))
 	}
 	// Content-Length is left to http.ServeContent, as in bee: it knows how many
 	// bytes the response carries, and a 412 or 304 carries none.
-	w.Header().Add(beeapi.AccessControlExposeHeaders, beeapi.ContentDispositionHeader)
+	w.Header().Add(AccessControlExposeHeaders, ContentDispositionHeader)
 
 	// http.ServeContent writes no body for HEAD; a response without a body has
 	// nothing to read ahead for.

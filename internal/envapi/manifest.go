@@ -8,13 +8,13 @@ import (
 	"context"
 	"errors"
 
-	"github.com/ethersphere/bee/v2/pkg/file/loadsave"
-	"github.com/ethersphere/bee/v2/pkg/file/pipeline"
-	"github.com/ethersphere/bee/v2/pkg/file/pipeline/builder"
-	"github.com/ethersphere/bee/v2/pkg/file/redundancy"
-	"github.com/ethersphere/bee/v2/pkg/manifest"
 	"github.com/ethersphere/bee/v2/pkg/storage"
 	"github.com/ethersphere/bee/v2/pkg/swarm"
+	"github.com/ethersphere/envelope/pkg/file/loadsave"
+	"github.com/ethersphere/envelope/pkg/file/pipeline"
+	"github.com/ethersphere/envelope/pkg/file/pipeline/builder"
+	"github.com/ethersphere/envelope/pkg/file/redundancy"
+	"github.com/ethersphere/envelope/pkg/manifest"
 )
 
 // The manifest paths and metadata keys bee's POST /bzz writes.

@@ -13,12 +13,12 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/ethersphere/bee/v2/pkg/bigint"
-	"github.com/ethersphere/bee/v2/pkg/jsonhttp"
 	"github.com/ethersphere/bee/v2/pkg/node"
 	"github.com/ethersphere/bee/v2/pkg/postage"
 	"github.com/ethersphere/bee/v2/pkg/storage"
 	"github.com/ethersphere/bee/v2/pkg/swarm"
+	"github.com/ethersphere/envelope/pkg/bigint"
+	"github.com/ethersphere/envelope/pkg/jsonhttp"
 )
 
 // The /stamps read routes (GET /stamps, GET /stamps/{batch_id} and

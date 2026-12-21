@@ -13,10 +13,9 @@ import (
 	"strings"
 	"testing"
 
-	beeapi "github.com/ethersphere/bee/v2/pkg/api"
-	"github.com/ethersphere/bee/v2/pkg/file/redundancy"
 	"github.com/ethersphere/bee/v2/pkg/node"
 	"github.com/ethersphere/bee/v2/pkg/swarm"
+	"github.com/ethersphere/envelope/pkg/file/redundancy"
 )
 
 // FuzzInProcessGrantee feeds grantee requests to inProcessGranteeWrite and
@@ -52,13 +51,13 @@ func FuzzInProcessGrantee(f *testing.F) {
 	api := &Api{chunks: &fakeChunks{}, access: access, stamping: &node.Stamping{}, uploads: newUploadStore(f)}
 	f.Fuzz(func(t *testing.T, method, address, batchID, tag, pin, deferred, history, level, cache string) {
 		values := map[string]string{
-			beeapi.SwarmPostageBatchIdHeader:    batchID,
-			beeapi.SwarmTagHeader:               tag,
-			beeapi.SwarmPinHeader:               pin,
-			beeapi.SwarmDeferredUploadHeader:    deferred,
-			beeapi.SwarmActHistoryAddressHeader: history,
-			beeapi.SwarmRedundancyLevelHeader:   level,
-			beeapi.SwarmCacheHeader:             cache,
+			SwarmPostageBatchIdHeader:    batchID,
+			SwarmTagHeader:               tag,
+			SwarmPinHeader:               pin,
+			SwarmDeferredUploadHeader:    deferred,
+			SwarmActHistoryAddressHeader: history,
+			SwarmRedundancyLevelHeader:   level,
+			SwarmCacheHeader:             cache,
 		}
 		r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/grantee", strings.NewReader("{}"))
 		r.Method = method
@@ -75,7 +74,7 @@ func FuzzInProcessGrantee(f *testing.F) {
 		sent := func(name string) bool { return values[name] != "-" }
 		checkLevel := func(got, def redundancy.Level) {
 			want := def
-			if sent(beeapi.SwarmRedundancyLevelHeader) {
+			if sent(SwarmRedundancyLevelHeader) {
 				n, err := strconv.ParseUint(level, 10, 8)
 				if err != nil || !redundancy.Level(n).Validate() {
 					t.Fatalf("took level %q, which bee refuses", level)
@@ -95,7 +94,7 @@ func FuzzInProcessGrantee(f *testing.F) {
 			if want, err := hex.DecodeString(address); err != nil || !bytes.Equal(req.list.Bytes(), want) {
 				t.Fatalf("took list %q as %s", address, req.list)
 			}
-			if sent(beeapi.SwarmCacheHeader) {
+			if sent(SwarmCacheHeader) {
 				if on, err := strconv.ParseBool(cache); err != nil || !on {
 					t.Fatalf("took Swarm-Cache %q, which the node's Get can't honor", cache)
 				}
@@ -112,15 +111,15 @@ func FuzzInProcessGrantee(f *testing.F) {
 			if want, err := hex.DecodeString(address); err != nil || !bytes.Equal(req.list.Bytes(), want) {
 				t.Fatalf("took list %q as %s", address, req.list)
 			}
-			if !sent(beeapi.SwarmActHistoryAddressHeader) {
+			if !sent(SwarmActHistoryAddressHeader) {
 				t.Fatal("took a PATCH without a history address")
 			}
 		}
-		if want, err := hex.DecodeString(batchID); !sent(beeapi.SwarmPostageBatchIdHeader) || err != nil || len(want) == 0 || !bytes.Equal(req.batchID, want) {
+		if want, err := hex.DecodeString(batchID); !sent(SwarmPostageBatchIdHeader) || err != nil || len(want) == 0 || !bytes.Equal(req.batchID, want) {
 			t.Fatalf("took batch %q as %x", batchID, req.batchID)
 		}
 		var wantTag uint64
-		if sent(beeapi.SwarmTagHeader) {
+		if sent(SwarmTagHeader) {
 			n, err := strconv.ParseUint(tag, 10, 64)
 			if err != nil {
 				t.Fatalf("took Swarm-Tag %q, which bee refuses", tag)
@@ -128,21 +127,21 @@ func FuzzInProcessGrantee(f *testing.F) {
 			wantTag = n
 		}
 		var wantPin, wantDeferred bool
-		if sent(beeapi.SwarmPinHeader) {
+		if sent(SwarmPinHeader) {
 			b, err := strconv.ParseBool(pin)
 			if err != nil {
 				t.Fatalf("took Swarm-Pin %q, which bee refuses", pin)
 			}
 			wantPin = b
 		}
-		if sent(beeapi.SwarmDeferredUploadHeader) {
+		if sent(SwarmDeferredUploadHeader) {
 			b, err := strconv.ParseBool(deferred)
 			if err != nil {
 				t.Fatalf("took Swarm-Deferred-Upload %q, which bee refuses", deferred)
 			}
 			wantDeferred = b
 		}
-		wantStored := wantDeferred || !sent(beeapi.SwarmDeferredUploadHeader) || wantPin
+		wantStored := wantDeferred || !sent(SwarmDeferredUploadHeader) || wantPin
 		if req.pin != wantPin || req.stored != wantStored {
 			t.Fatalf("took pin %t stored %t, want %t %t", req.pin, req.stored, wantPin, wantStored)
 		}
@@ -150,7 +149,7 @@ func FuzzInProcessGrantee(f *testing.F) {
 			t.Fatalf("took tag %d, want %d (stored %t)", req.tag, wantTag, wantStored)
 		}
 		wantHistory := swarm.ZeroAddress
-		if sent(beeapi.SwarmActHistoryAddressHeader) {
+		if sent(SwarmActHistoryAddressHeader) {
 			h, err := swarm.ParseHexAddress(history)
 			if err != nil {
 				t.Fatalf("took history %q, which bee refuses", history)

@@ -12,12 +12,11 @@ import (
 	"net/http"
 	"strings"
 
-	beeapi "github.com/ethersphere/bee/v2/pkg/api"
 	"github.com/ethersphere/bee/v2/pkg/crypto"
-	"github.com/ethersphere/bee/v2/pkg/jsonhttp"
 	"github.com/ethersphere/bee/v2/pkg/postage"
-	"github.com/ethersphere/bee/v2/pkg/pss"
 	"github.com/ethersphere/bee/v2/pkg/swarm"
+	"github.com/ethersphere/envelope/pkg/jsonhttp"
+	"github.com/ethersphere/envelope/pkg/pss"
 )
 
 // PSS send is served as bee's pss.Send does it: the message is wrapped in a
@@ -93,7 +92,7 @@ func (api *Api) inProcessPSSSend(r *http.Request) (pssSend, bool) {
 	} else {
 		req.recipient = &crypto.Secp256k1PrivateKeyFromBytes(req.topic[:]).PublicKey
 	}
-	batchID, err := hex.DecodeString(r.Header.Get(beeapi.SwarmPostageBatchIdHeader))
+	batchID, err := hex.DecodeString(r.Header.Get(SwarmPostageBatchIdHeader))
 	if err != nil || len(batchID) != swarm.HashSize {
 		return pssSend{}, false
 	}

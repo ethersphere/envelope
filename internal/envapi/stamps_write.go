@@ -12,13 +12,12 @@ import (
 	"net/http"
 	"strconv"
 
-	beeapi "github.com/ethersphere/bee/v2/pkg/api"
-	"github.com/ethersphere/bee/v2/pkg/jsonhttp"
 	"github.com/ethersphere/bee/v2/pkg/node"
 	"github.com/ethersphere/bee/v2/pkg/postage/postagecontract"
 	"github.com/ethersphere/bee/v2/pkg/sctx"
 	"github.com/ethersphere/bee/v2/pkg/swarm"
 	"github.com/ethersphere/bee/v2/pkg/transaction"
+	"github.com/ethersphere/envelope/pkg/jsonhttp"
 	"golang.org/x/sync/semaphore"
 )
 
@@ -116,22 +115,22 @@ func parseBatchID(s string) ([]byte, bool) {
 // context. It returns false for anything bee would refuse.
 func (b *batchWrites) parseGas(r *http.Request) (func(context.Context) context.Context, bool) {
 	var price *big.Int
-	if _, ok := r.Header[beeapi.GasPriceHeader]; ok {
-		p, ok := new(big.Int).SetString(r.Header.Get(beeapi.GasPriceHeader), 10)
+	if _, ok := r.Header[GasPriceHeader]; ok {
+		p, ok := new(big.Int).SetString(r.Header.Get(GasPriceHeader), 10)
 		if !ok || p.Sign() < 0 || p.Cmp(big.NewInt(maxGasPriceWei)) > 0 {
 			return nil, false
 		}
 		price = p
 	}
 	var limit uint64
-	if _, ok := r.Header[beeapi.GasLimitHeader]; ok {
-		l, err := strconv.ParseUint(r.Header.Get(beeapi.GasLimitHeader), 10, 64)
+	if _, ok := r.Header[GasLimitHeader]; ok {
+		l, err := strconv.ParseUint(r.Header.Get(GasLimitHeader), 10, 64)
 		if err != nil {
 			return nil, false
 		}
 		limit = l
 	}
-	tier, err := transaction.ParseFeePriority(r.Header.Get(beeapi.FeePriorityHeader))
+	tier, err := transaction.ParseFeePriority(r.Header.Get(FeePriorityHeader))
 	if err != nil {
 		return nil, false
 	}
@@ -164,8 +163,8 @@ func (b *batchWrites) parse(r *http.Request, route batchRoute) (batchWrite, bool
 			return batchWrite{}, false
 		}
 		w.immutable = true // bee's default
-		if _, set := r.Header[beeapi.ImmutableHeader]; set {
-			v, err := strconv.ParseBool(r.Header.Get(beeapi.ImmutableHeader))
+		if _, set := r.Header[ImmutableHeader]; set {
+			v, err := strconv.ParseBool(r.Header.Get(ImmutableHeader))
 			if err != nil {
 				return batchWrite{}, false
 			}

@@ -16,17 +16,16 @@ import (
 	"sync"
 	"time"
 
-	beeapi "github.com/ethersphere/bee/v2/pkg/api"
 	"github.com/ethersphere/bee/v2/pkg/api/pb"
 	"github.com/ethersphere/bee/v2/pkg/cac"
-	"github.com/ethersphere/bee/v2/pkg/file/redundancy/getter"
-	"github.com/ethersphere/bee/v2/pkg/jsonhttp"
 	"github.com/ethersphere/bee/v2/pkg/node"
 	"github.com/ethersphere/bee/v2/pkg/postage"
 	"github.com/ethersphere/bee/v2/pkg/soc"
 	"github.com/ethersphere/bee/v2/pkg/storage"
 	"github.com/ethersphere/bee/v2/pkg/swarm"
 	"github.com/ethersphere/bee/v2/pkg/topology"
+	"github.com/ethersphere/envelope/pkg/file/redundancy/getter"
+	"github.com/ethersphere/envelope/pkg/jsonhttp"
 	"github.com/gorilla/websocket"
 	"golang.org/x/sync/errgroup"
 )
@@ -74,18 +73,18 @@ func (api *Api) inProcessChunkStream(r *http.Request) (streamRequest, bool) {
 		return streamRequest{}, false
 	}
 	var req streamRequest
-	if _, present := r.Header[beeapi.SwarmPostageBatchIdHeader]; present {
-		id, err := hex.DecodeString(r.Header.Get(beeapi.SwarmPostageBatchIdHeader))
+	if _, present := r.Header[SwarmPostageBatchIdHeader]; present {
+		id, err := hex.DecodeString(r.Header.Get(SwarmPostageBatchIdHeader))
 		if err != nil {
 			return streamRequest{}, false
 		}
 		req.batchID = id
 	}
-	cacheHeader, cacheSet, ok := headerBool(r, beeapi.SwarmCacheHeader)
+	cacheHeader, cacheSet, ok := headerBool(r, SwarmCacheHeader)
 	if !ok {
 		return streamRequest{}, false
 	}
-	if _, present := r.Header[beeapi.SwarmTagHeader]; present || r.URL.Query().Get("swarm-tag") != "" {
+	if _, present := r.Header[SwarmTagHeader]; present || r.URL.Query().Get("swarm-tag") != "" {
 		return streamRequest{}, false
 	}
 	cache := true

@@ -21,11 +21,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/ethersphere/bee/v2/pkg/file/loadsave"
-	"github.com/ethersphere/bee/v2/pkg/file/pipeline"
-	"github.com/ethersphere/bee/v2/pkg/file/pipeline/builder"
-	"github.com/ethersphere/bee/v2/pkg/file/redundancy"
-	"github.com/ethersphere/bee/v2/pkg/manifest"
+	beeredundancy "github.com/ethersphere/bee/v2/pkg/file/redundancy"
 	"github.com/ethersphere/bee/v2/pkg/postage"
 	"github.com/ethersphere/bee/v2/pkg/steward"
 	"github.com/ethersphere/bee/v2/pkg/storage"
@@ -33,6 +29,11 @@ import (
 	mockstorer "github.com/ethersphere/bee/v2/pkg/storer/mock"
 	"github.com/ethersphere/bee/v2/pkg/swarm"
 	"github.com/ethersphere/bee/v2/pkg/topology"
+	"github.com/ethersphere/envelope/pkg/file/loadsave"
+	"github.com/ethersphere/envelope/pkg/file/pipeline"
+	"github.com/ethersphere/envelope/pkg/file/pipeline/builder"
+	"github.com/ethersphere/envelope/pkg/file/redundancy"
+	"github.com/ethersphere/envelope/pkg/manifest"
 )
 
 // fakeStewardship is the node's retrievability check: it records what it was
@@ -46,10 +47,10 @@ type fakeStewardship struct {
 
 type stewardshipCall struct {
 	root   swarm.Address
-	rLevel redundancy.Level
+	rLevel beeredundancy.Level
 }
 
-func (f *fakeStewardship) IsRetrievable(_ context.Context, root swarm.Address, rLevel redundancy.Level) (bool, error) {
+func (f *fakeStewardship) IsRetrievable(_ context.Context, root swarm.Address, rLevel beeredundancy.Level) (bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls = append(f.calls, stewardshipCall{root, rLevel})
@@ -181,7 +182,7 @@ func beeReupload(t *testing.T, cs storage.ChunkStore, root swarm.Address, rLevel
 			}
 		}
 	}()
-	err := steward.New(store, nil, cs).Reupload(ctx, root, anyStamper{}, rLevel)
+	err := steward.New(store, nil, cs).Reupload(ctx, root, anyStamper{}, beeredundancy.Level(rLevel))
 	cancel()
 	<-done
 	if err != nil {
@@ -368,7 +369,7 @@ func TestStewardshipGet(t *testing.T) {
 			if bee.method != "" {
 				t.Fatalf("bee got %s %s, want it served in-process", bee.method, bee.path)
 			}
-			if len(check.calls) != 1 || !check.calls[0].root.Equal(tc.root) || check.calls[0].rLevel != tc.wantLevel {
+			if len(check.calls) != 1 || !check.calls[0].root.Equal(tc.root) || check.calls[0].rLevel != beeredundancy.Level(tc.wantLevel) {
 				t.Fatalf("check got %+v, want one call for %s at level %d", check.calls, tc.root, tc.wantLevel)
 			}
 			if v := header.Get("Content-Type"); v != "application/json; charset=utf-8" {

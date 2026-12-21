@@ -11,15 +11,15 @@ import (
 	"net/http"
 	"strconv"
 
-	beeapi "github.com/ethersphere/bee/v2/pkg/api"
 	"github.com/ethersphere/bee/v2/pkg/cac"
 	"github.com/ethersphere/bee/v2/pkg/encryption"
-	"github.com/ethersphere/bee/v2/pkg/file/redundancy"
-	"github.com/ethersphere/bee/v2/pkg/jsonhttp"
+	beeredundancy "github.com/ethersphere/bee/v2/pkg/file/redundancy"
 	"github.com/ethersphere/bee/v2/pkg/postage"
-	"github.com/ethersphere/bee/v2/pkg/replicas"
 	"github.com/ethersphere/bee/v2/pkg/swarm"
-	"github.com/ethersphere/bee/v2/pkg/traversal"
+	"github.com/ethersphere/envelope/pkg/file/redundancy"
+	"github.com/ethersphere/envelope/pkg/jsonhttp"
+	"github.com/ethersphere/envelope/pkg/replicas"
+	"github.com/ethersphere/envelope/pkg/traversal"
 )
 
 // stewardshipRequest is a GET or PUT /stewardship/{address} request the
@@ -54,7 +54,7 @@ func (api *Api) inProcessStewardship(r *http.Request) (stewardshipRequest, bool)
 		if api.chunks == nil || api.stamping == nil {
 			return stewardshipRequest{}, false
 		}
-		batchID, err := hex.DecodeString(r.Header.Get(beeapi.SwarmPostageBatchIdHeader))
+		batchID, err := hex.DecodeString(r.Header.Get(SwarmPostageBatchIdHeader))
 		if err != nil || len(batchID) == 0 {
 			return stewardshipRequest{}, false
 		}
@@ -63,8 +63,8 @@ func (api *Api) inProcessStewardship(r *http.Request) (stewardshipRequest, bool)
 	default:
 		return stewardshipRequest{}, false
 	}
-	if _, ok := r.Header[beeapi.SwarmRedundancyLevelHeader]; ok {
-		n, err := strconv.ParseUint(r.Header.Get(beeapi.SwarmRedundancyLevelHeader), 10, 8)
+	if _, ok := r.Header[SwarmRedundancyLevelHeader]; ok {
+		n, err := strconv.ParseUint(r.Header.Get(SwarmRedundancyLevelHeader), 10, 8)
 		l := redundancy.Level(n)
 		if err != nil || !l.Validate() {
 			return stewardshipRequest{}, false
@@ -89,7 +89,9 @@ func (api *Api) inProcessStewardship(r *http.Request) (stewardshipRequest, bool)
 // node's own check, which retrieves every chunk under the reference from the
 // network only: same status, message and response.
 func (api *Api) stewardshipGetHandler(w http.ResponseWriter, r *http.Request, req stewardshipRequest) {
-	ok, err := api.stewardship.IsRetrievable(r.Context(), req.addr, req.rLevel)
+	// node.Stewardship takes bee's redundancy.Level. The envelope's copy is a
+	// different named type with the same values.
+	ok, err := api.stewardship.IsRetrievable(r.Context(), req.addr, beeredundancy.Level(req.rLevel))
 	if err != nil {
 		api.log().Debug("is retrievable check failed", "chunk_address", req.addr, "error", err)
 		api.log().Error(nil, "is retrievable")

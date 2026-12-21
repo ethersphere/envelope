@@ -14,16 +14,15 @@ import (
 	"sync"
 	"sync/atomic"
 
-	beeapi "github.com/ethersphere/bee/v2/pkg/api"
-	"github.com/ethersphere/bee/v2/pkg/file/pipeline/builder"
-	"github.com/ethersphere/bee/v2/pkg/file/redundancy"
-	"github.com/ethersphere/bee/v2/pkg/jsonhttp"
 	"github.com/ethersphere/bee/v2/pkg/node"
 	"github.com/ethersphere/bee/v2/pkg/postage"
 	"github.com/ethersphere/bee/v2/pkg/pusher"
 	"github.com/ethersphere/bee/v2/pkg/storage"
 	"github.com/ethersphere/bee/v2/pkg/storer"
 	"github.com/ethersphere/bee/v2/pkg/swarm"
+	"github.com/ethersphere/envelope/pkg/file/pipeline/builder"
+	"github.com/ethersphere/envelope/pkg/file/redundancy"
+	"github.com/ethersphere/envelope/pkg/jsonhttp"
 	"golang.org/x/sync/errgroup"
 )
 
@@ -71,24 +70,24 @@ func (api *Api) inProcessSplitUpload(r *http.Request) (splitUpload, bool) {
 		return splitUpload{}, false
 	}
 
-	if _, present := r.Header[beeapi.SwarmPostageBatchIdHeader]; !present {
+	if _, present := r.Header[SwarmPostageBatchIdHeader]; !present {
 		return splitUpload{}, false
 	}
-	batchID, err := hex.DecodeString(r.Header.Get(beeapi.SwarmPostageBatchIdHeader))
+	batchID, err := hex.DecodeString(r.Header.Get(SwarmPostageBatchIdHeader))
 	if err != nil || len(batchID) == 0 {
 		return splitUpload{}, false
 	}
 	req := splitUpload{batchID: batchID, rLevel: redundancy.DefaultUploadLevel}
 
-	deferred, present, ok := headerBool(r, beeapi.SwarmDeferredUploadHeader)
+	deferred, present, ok := headerBool(r, SwarmDeferredUploadHeader)
 	if !ok {
 		return splitUpload{}, false
 	}
-	pin, _, ok := headerBool(r, beeapi.SwarmPinHeader)
+	pin, _, ok := headerBool(r, SwarmPinHeader)
 	if !ok {
 		return splitUpload{}, false
 	}
-	act, _, ok := headerBool(r, beeapi.SwarmActHeader)
+	act, _, ok := headerBool(r, SwarmActHeader)
 	if !ok || act && (api.access == nil || api.chunks == nil) {
 		return splitUpload{}, false
 	}
@@ -98,7 +97,7 @@ func (api *Api) inProcessSplitUpload(r *http.Request) (splitUpload, bool) {
 	if req.stored && api.uploads == nil || !req.stored && api.chunks == nil {
 		return splitUpload{}, false
 	}
-	encrypt, _, ok := headerBool(r, beeapi.SwarmEncryptHeader)
+	encrypt, _, ok := headerBool(r, SwarmEncryptHeader)
 	if !ok {
 		return splitUpload{}, false
 	}
@@ -106,22 +105,22 @@ func (api *Api) inProcessSplitUpload(r *http.Request) (splitUpload, bool) {
 	req.encryptForced = act && !encrypt
 	// Bee parses the tag for every upload but uses it only for a stored one.
 	// It also parses the ACT history address, which it uses only with ACT.
-	tag, _, ok := headerUint(r, beeapi.SwarmTagHeader)
+	tag, _, ok := headerUint(r, SwarmTagHeader)
 	if !ok {
 		return splitUpload{}, false
 	}
 	if req.stored {
 		req.tag = tag
 	}
-	if _, present := r.Header[beeapi.SwarmActHistoryAddressHeader]; present {
-		history, err := swarm.ParseHexAddress(r.Header.Get(beeapi.SwarmActHistoryAddressHeader))
+	if _, present := r.Header[SwarmActHistoryAddressHeader]; present {
+		history, err := swarm.ParseHexAddress(r.Header.Get(SwarmActHistoryAddressHeader))
 		if err != nil {
 			return splitUpload{}, false
 		}
 		req.history = history
 	}
-	if _, present := r.Header[beeapi.SwarmRedundancyLevelHeader]; present {
-		n, err := strconv.ParseUint(r.Header.Get(beeapi.SwarmRedundancyLevelHeader), 10, 8)
+	if _, present := r.Header[SwarmRedundancyLevelHeader]; present {
+		n, err := strconv.ParseUint(r.Header.Get(SwarmRedundancyLevelHeader), 10, 8)
 		l := redundancy.Level(n)
 		if err != nil || !l.Validate() {
 			return splitUpload{}, false
@@ -155,7 +154,7 @@ func (api *Api) inProcessSplitUpload(r *http.Request) (splitUpload, bool) {
 // where bee leaves its upload session open.
 func (api *Api) bytesPostHandler(w http.ResponseWriter, r *http.Request, req splitUpload) {
 	if req.encryptForced {
-		w.Header().Set(beeapi.SwarmEncryptionForcedHeader, "true")
+		w.Header().Set(SwarmEncryptionForcedHeader, "true")
 	}
 	var tag uint64
 	if req.stored {
@@ -239,14 +238,14 @@ func (api *Api) bytesPostHandler(w http.ResponseWriter, r *http.Request, req spl
 	api.log().Debug("bytes uploaded", "reference", encryptedReference, "tag", tag, "pin", req.pin)
 
 	if tag != 0 {
-		w.Header().Set(beeapi.SwarmTagHeader, strconv.FormatUint(tag, 10))
+		w.Header().Set(SwarmTagHeader, strconv.FormatUint(tag, 10))
 	}
-	w.Header().Set(beeapi.AccessControlExposeHeaders, beeapi.SwarmTagHeader)
+	w.Header().Set(AccessControlExposeHeaders, SwarmTagHeader)
 	if req.act {
-		w.Header().Set(beeapi.SwarmActHistoryAddressHeader, historyReference.String())
-		w.Header().Add(beeapi.AccessControlExposeHeaders, beeapi.SwarmActHistoryAddressHeader)
+		w.Header().Set(SwarmActHistoryAddressHeader, historyReference.String())
+		w.Header().Add(AccessControlExposeHeaders, SwarmActHistoryAddressHeader)
 		if req.encryptForced {
-			w.Header().Add(beeapi.AccessControlExposeHeaders, beeapi.SwarmEncryptionForcedHeader)
+			w.Header().Add(AccessControlExposeHeaders, SwarmEncryptionForcedHeader)
 		}
 	}
 	jsonhttp.Created(w, struct {

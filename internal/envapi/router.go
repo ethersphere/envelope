@@ -22,11 +22,8 @@ import (
 	"time"
 	"unicode/utf8"
 
-	beeapi "github.com/ethersphere/bee/v2/pkg/api"
 	"github.com/ethersphere/bee/v2/pkg/cac"
-	"github.com/ethersphere/bee/v2/pkg/jsonhttp"
 	"github.com/ethersphere/bee/v2/pkg/log"
-	"github.com/ethersphere/bee/v2/pkg/log/httpaccess"
 	"github.com/ethersphere/bee/v2/pkg/node"
 	"github.com/ethersphere/bee/v2/pkg/postage"
 	"github.com/ethersphere/bee/v2/pkg/pusher"
@@ -34,6 +31,8 @@ import (
 	"github.com/ethersphere/bee/v2/pkg/storage"
 	"github.com/ethersphere/bee/v2/pkg/swarm"
 	"github.com/ethersphere/bee/v2/pkg/topology"
+	"github.com/ethersphere/envelope/pkg/jsonhttp"
+	"github.com/ethersphere/envelope/pkg/log/httpaccess"
 	"github.com/gorilla/handlers"
 	"github.com/spf13/viper"
 )
@@ -588,11 +587,11 @@ func isSubdomainHost(host string) bool {
 // GET /chunks/{address}. The in-process handler doesn't implement them, so a
 // request carrying any of them is proxied to bee.
 var proxiedChunkHeaders = []string{
-	beeapi.SwarmActHeader,
-	beeapi.SwarmActTimestampHeader,
-	beeapi.SwarmActPublisherHeader,
-	beeapi.SwarmActHistoryAddressHeader,
-	beeapi.SwarmCacheHeader,
+	SwarmActHeader,
+	SwarmActTimestampHeader,
+	SwarmActPublisherHeader,
+	SwarmActHistoryAddressHeader,
+	SwarmCacheHeader,
 }
 
 // servedInProcess reports whether a GET /chunks/{address} request is one the
@@ -668,7 +667,7 @@ type chunkUpload struct {
 // this route. It reads the body; when it returns false, the request still
 // carries the whole body, for bee.
 func (api *Api) inProcessUpload(r *http.Request) (chunkUpload, bool) {
-	tag, _, ok := headerUint(r, beeapi.SwarmTagHeader)
+	tag, _, ok := headerUint(r, SwarmTagHeader)
 	if !ok {
 		return chunkUpload{}, false
 	}
@@ -699,11 +698,11 @@ func (api *Api) inProcessUpload(r *http.Request) (chunkUpload, bool) {
 // in Swarm-Postage-Batch-Id, the latter only when the node's stamping state is
 // available. It returns an upload with stamp or batchID set.
 func (api *Api) uploadStamp(r *http.Request) (chunkUpload, bool) {
-	_, hasBatch := r.Header[beeapi.SwarmPostageBatchIdHeader]
-	_, hasStamp := r.Header[beeapi.SwarmPostageStampHeader]
+	_, hasBatch := r.Header[SwarmPostageBatchIdHeader]
+	_, hasStamp := r.Header[SwarmPostageStampHeader]
 	switch {
 	case hasStamp && !hasBatch:
-		stamp, err := hex.DecodeString(r.Header.Get(beeapi.SwarmPostageStampHeader))
+		stamp, err := hex.DecodeString(r.Header.Get(SwarmPostageStampHeader))
 		if err != nil || len(stamp) == 0 {
 			return chunkUpload{}, false
 		}
@@ -712,7 +711,7 @@ func (api *Api) uploadStamp(r *http.Request) (chunkUpload, bool) {
 		}
 		return chunkUpload{stamp: stamp}, true
 	case hasBatch && !hasStamp && api.stamping != nil:
-		batchID, err := hex.DecodeString(r.Header.Get(beeapi.SwarmPostageBatchIdHeader))
+		batchID, err := hex.DecodeString(r.Header.Get(SwarmPostageBatchIdHeader))
 		if err != nil || len(batchID) == 0 {
 			return chunkUpload{}, false
 		}
@@ -777,7 +776,7 @@ func (api *Api) chunkPostHandler(w http.ResponseWriter, r *http.Request, up chun
 		"storage_radius", receipt.StorageRadius, "signature", hex.EncodeToString(receipt.Signature),
 		"nonce", hex.EncodeToString(receipt.Nonce))
 
-	w.Header().Set(beeapi.AccessControlExposeHeaders, beeapi.SwarmTagHeader)
+	w.Header().Set(AccessControlExposeHeaders, SwarmTagHeader)
 	jsonhttp.Created(w, struct {
 		Reference swarm.Address `json:"reference"`
 	}{Reference: up.addr})
@@ -854,13 +853,13 @@ func noSniffHandler(h http.Handler) http.Handler {
 // list is copied from bee's corsHandler.
 var corsAllowedHeaders = strings.Join([]string{
 	"User-Agent", "Accept", "X-Requested-With", "Access-Control-Request-Headers", "Access-Control-Request-Method", "Accept-Ranges", "Content-Encoding",
-	beeapi.AuthorizationHeader, beeapi.AcceptEncodingHeader, beeapi.ContentTypeHeader, beeapi.ContentDispositionHeader, beeapi.RangeHeader, beeapi.OriginHeader,
-	beeapi.SwarmTagHeader, beeapi.SwarmPinHeader, beeapi.SwarmEncryptHeader, beeapi.SwarmIndexDocumentHeader, beeapi.SwarmErrorDocumentHeader, beeapi.SwarmCollectionHeader,
-	beeapi.SwarmPostageBatchIdHeader, beeapi.SwarmPostageStampHeader, beeapi.SwarmDeferredUploadHeader, beeapi.SwarmRedundancyLevelHeader,
-	beeapi.SwarmRedundancyStrategyHeader, beeapi.SwarmRedundancyFallbackModeHeader, beeapi.SwarmChunkRetrievalTimeoutHeader, beeapi.SwarmLookAheadBufferSizeHeader,
-	beeapi.SwarmFeedIndexHeader, beeapi.SwarmFeedIndexNextHeader, beeapi.SwarmSocSignatureHeader, beeapi.SwarmOnlyRootChunk, beeapi.GasPriceHeader, beeapi.GasLimitHeader, beeapi.FeePriorityHeader, beeapi.GasFeeBumpPercentHeader, beeapi.ImmutableHeader,
-	beeapi.SwarmActHeader, beeapi.SwarmActTimestampHeader, beeapi.SwarmActPublisherHeader, beeapi.SwarmActHistoryAddressHeader,
-	beeapi.SwarmSocFieldsHeader, beeapi.SwarmCacheWrappedChunkHeader, beeapi.SwarmCacheHeader,
+	AuthorizationHeader, AcceptEncodingHeader, ContentTypeHeader, ContentDispositionHeader, RangeHeader, OriginHeader,
+	SwarmTagHeader, SwarmPinHeader, SwarmEncryptHeader, SwarmIndexDocumentHeader, SwarmErrorDocumentHeader, SwarmCollectionHeader,
+	SwarmPostageBatchIdHeader, SwarmPostageStampHeader, SwarmDeferredUploadHeader, SwarmRedundancyLevelHeader,
+	SwarmRedundancyStrategyHeader, SwarmRedundancyFallbackModeHeader, SwarmChunkRetrievalTimeoutHeader, SwarmLookAheadBufferSizeHeader,
+	SwarmFeedIndexHeader, SwarmFeedIndexNextHeader, SwarmSocSignatureHeader, SwarmOnlyRootChunk, GasPriceHeader, GasLimitHeader, FeePriorityHeader, GasFeeBumpPercentHeader, ImmutableHeader,
+	SwarmActHeader, SwarmActTimestampHeader, SwarmActPublisherHeader, SwarmActHistoryAddressHeader,
+	SwarmSocFieldsHeader, SwarmCacheWrappedChunkHeader, SwarmCacheHeader,
 }, ", ")
 
 // newCORSHandler does what bee's corsHandler does, from the same

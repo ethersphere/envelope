@@ -15,13 +15,12 @@ import (
 	"strconv"
 	"strings"
 
-	beeapi "github.com/ethersphere/bee/v2/pkg/api"
-	"github.com/ethersphere/bee/v2/pkg/file/pipeline/builder"
-	"github.com/ethersphere/bee/v2/pkg/file/redundancy"
-	"github.com/ethersphere/bee/v2/pkg/jsonhttp"
-	"github.com/ethersphere/bee/v2/pkg/manifest/mantaray"
 	"github.com/ethersphere/bee/v2/pkg/postage"
 	"github.com/ethersphere/bee/v2/pkg/swarm"
+	"github.com/ethersphere/envelope/pkg/file/pipeline/builder"
+	"github.com/ethersphere/envelope/pkg/file/redundancy"
+	"github.com/ethersphere/envelope/pkg/jsonhttp"
+	"github.com/ethersphere/envelope/pkg/manifest/mantaray"
 )
 
 const (
@@ -64,11 +63,11 @@ func (api *Api) inProcessBzzPost(r *http.Request) (bzzUpload, bool) {
 	if !ok {
 		return bzzUpload{}, false
 	}
-	collection, _, ok := headerBool(r, beeapi.SwarmCollectionHeader)
+	collection, _, ok := headerBool(r, SwarmCollectionHeader)
 	if !ok {
 		return bzzUpload{}, false
 	}
-	contentType := strings.TrimSpace(r.Header.Get(beeapi.ContentTypeHeader))
+	contentType := strings.TrimSpace(r.Header.Get(ContentTypeHeader))
 	mt, _, err := mime.ParseMediaType(contentType)
 	if collection || err == nil && mt == multipartFormData {
 		return bzzUpload{splitUpload: up, dir: true, contentType: contentType}, true
@@ -98,7 +97,7 @@ func (api *Api) inProcessBzzPost(r *http.Request) (bzzUpload, bool) {
 // dropped, as bee drops it.
 func (api *Api) bzzPostHandler(w http.ResponseWriter, r *http.Request, req bzzUpload) {
 	if req.encryptForced {
-		w.Header().Set(beeapi.SwarmEncryptionForcedHeader, "true")
+		w.Header().Set(SwarmEncryptionForcedHeader, "true")
 	}
 	up, ok := api.openSplitUpload(w, r, req.splitUpload, "putter failed")
 	if !ok {
@@ -153,17 +152,17 @@ func (api *Api) bzzPostHandler(w http.ResponseWriter, r *http.Request, req bzzUp
 // stored upload, and for an ACT upload the history address.
 func (api *Api) bzzCreated(w http.ResponseWriter, req splitUpload, tag uint64, reference, history swarm.Address, etag bool) {
 	if tag != 0 {
-		w.Header().Set(beeapi.SwarmTagHeader, strconv.FormatUint(tag, 10))
+		w.Header().Set(SwarmTagHeader, strconv.FormatUint(tag, 10))
 	}
 	if etag {
-		w.Header().Set(beeapi.ETagHeader, fmt.Sprintf("%q", reference.String()))
+		w.Header().Set(ETagHeader, fmt.Sprintf("%q", reference.String()))
 	}
-	w.Header().Set(beeapi.AccessControlExposeHeaders, beeapi.SwarmTagHeader)
+	w.Header().Set(AccessControlExposeHeaders, SwarmTagHeader)
 	if req.act {
-		w.Header().Set(beeapi.SwarmActHistoryAddressHeader, history.String())
-		w.Header().Add(beeapi.AccessControlExposeHeaders, beeapi.SwarmActHistoryAddressHeader)
+		w.Header().Set(SwarmActHistoryAddressHeader, history.String())
+		w.Header().Add(AccessControlExposeHeaders, SwarmActHistoryAddressHeader)
 		if req.encryptForced {
-			w.Header().Add(beeapi.AccessControlExposeHeaders, beeapi.SwarmEncryptionForcedHeader)
+			w.Header().Add(AccessControlExposeHeaders, SwarmEncryptionForcedHeader)
 		}
 	}
 	jsonhttp.Created(w, struct {

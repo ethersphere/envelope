@@ -9,12 +9,11 @@ import (
 	"net/http"
 	"strconv"
 
-	beeapi "github.com/ethersphere/bee/v2/pkg/api"
-	"github.com/ethersphere/bee/v2/pkg/jsonhttp"
 	"github.com/ethersphere/bee/v2/pkg/postage"
 	"github.com/ethersphere/bee/v2/pkg/pusher"
 	"github.com/ethersphere/bee/v2/pkg/storage"
 	"github.com/ethersphere/bee/v2/pkg/swarm"
+	"github.com/ethersphere/envelope/pkg/jsonhttp"
 )
 
 // errInvalidBatch is returned when the batch of a caller's stamp is not in
@@ -148,8 +147,8 @@ func (api *Api) storeChunk(w http.ResponseWriter, r *http.Request, up chunkUploa
 		return
 	}
 
-	w.Header().Set(beeapi.SwarmTagHeader, strconv.FormatUint(tag, 10))
-	w.Header().Set(beeapi.AccessControlExposeHeaders, beeapi.SwarmTagHeader)
+	w.Header().Set(SwarmTagHeader, strconv.FormatUint(tag, 10))
+	w.Header().Set(AccessControlExposeHeaders, SwarmTagHeader)
 	jsonhttp.Created(w, struct {
 		Reference swarm.Address `json:"reference"`
 	}{Reference: up.addr})

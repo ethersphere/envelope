@@ -8,8 +8,8 @@ import (
 	"fmt"
 
 	"github.com/ethersphere/bee/v2/pkg/log"
-	"github.com/ethersphere/bee/v2/pkg/resolver/multiresolver"
 	"github.com/ethersphere/bee/v2/pkg/swarm"
+	"github.com/ethersphere/envelope/pkg/resolver/multiresolver"
 	"github.com/spf13/viper"
 )
 

@@ -13,9 +13,8 @@ import (
 	"strings"
 	"testing"
 
-	beeapi "github.com/ethersphere/bee/v2/pkg/api"
-	"github.com/ethersphere/bee/v2/pkg/file/redundancy"
 	"github.com/ethersphere/bee/v2/pkg/swarm"
+	"github.com/ethersphere/envelope/pkg/file/redundancy"
 )
 
 // FuzzInProcessBytesGet feeds GET and HEAD /bytes/{address} requests to
@@ -56,10 +55,10 @@ func FuzzInProcessBytesGet(f *testing.F) {
 		r.Method = method
 		r.SetPathValue("address", address)
 		if sendCache {
-			r.Header.Set(beeapi.SwarmCacheHeader, cache)
+			r.Header.Set(SwarmCacheHeader, cache)
 		}
 		if sendLevel {
-			r.Header.Set(beeapi.SwarmRedundancyLevelHeader, level)
+			r.Header.Set(SwarmRedundancyLevelHeader, level)
 		}
 
 		req, ok := api.inProcessBytesGet(r)
