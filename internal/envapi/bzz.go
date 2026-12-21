@@ -77,6 +77,7 @@ func (api *Api) bzzGetHandler(w http.ResponseWriter, r *http.Request, req downlo
 	ctx, err := getter.SetConfigInContext(r.Context(), req.strategy, req.fallback, req.timeout, logger)
 	if err != nil {
 		// inProcessDownload already parsed the timeout; kept as bee answers.
+		logger.Error(err, err.Error())
 		jsonhttp.BadRequest(w, "could not parse headers")
 		return
 	}
@@ -89,6 +90,7 @@ FETCH:
 	m, err := manifest.NewDefaultManifestReference(address, ls)
 	if err != nil {
 		logger.Debug("bzz download: not manifest", "address", address, "error", err)
+		logger.Error(nil, "not manifest")
 		jsonhttp.NotFound(w, nil)
 		return
 	}
@@ -99,6 +101,7 @@ FETCH:
 		l, err := api.manifestFeed(ctx, m)
 		if errors.Is(err, feeds.ErrFeedTypeNotFound) {
 			logger.Debug("bzz download: unsupported feed type", "address", address, "error", err)
+			logger.Error(nil, "bzz download: unsupported feed type")
 			jsonhttp.NotFound(w, "unsupported feed type")
 			return
 		}
@@ -106,11 +109,13 @@ FETCH:
 			ch, cur, _, err := l.At(ctx, time.Now().Unix(), 0)
 			if err != nil {
 				logger.Debug("bzz download: feed lookup failed", "error", err)
+				logger.Error(nil, "bzz download: feed lookup failed")
 				jsonhttp.NotFound(w, "feed not found")
 				return
 			}
 			if ch == nil {
 				logger.Debug("bzz download: feed lookup: no updates")
+				logger.Error(nil, "bzz download: feed lookup")
 				jsonhttp.NotFound(w, "no update found")
 				return
 			}
@@ -119,15 +124,18 @@ FETCH:
 			if err != nil {
 				if errors.Is(err, feeds.ErrNotLegacyPayload) {
 					logger.Debug("bzz download: feed is not a legacy payload")
+					logger.Error(err, "bzz download: feed is not a legacy payload")
 					jsonhttp.BadRequest(w, "bzz download: feed is not a legacy payload")
 					return
 				}
 				if errors.As(err, &feeds.WrappedChunkNotFoundError{}) {
 					logger.Debug("bzz download: feed pointing to the wrapped chunk not found", "error", err)
+					logger.Error(err, "bzz download: feed pointing to the wrapped chunk not found")
 					jsonhttp.NotFound(w, "bzz download: feed pointing to the wrapped chunk not found")
 					return
 				}
 				logger.Debug("bzz download: mapStructure feed update failed", "error", err)
+				logger.Error(nil, "bzz download: mapStructure feed update failed")
 				jsonhttp.InternalServerError(w, "mapStructure feed update")
 				return
 			}
@@ -137,6 +145,7 @@ FETCH:
 				// bee then fails the request with a panic. Answer what bee
 				// answers when the error comes through.
 				logger.Debug("bzz download: feed pointing to the wrapped chunk not found")
+				logger.Error(nil, "bzz download: feed pointing to the wrapped chunk not found")
 				jsonhttp.NotFound(w, "bzz download: feed pointing to the wrapped chunk not found")
 				return
 			}
@@ -147,6 +156,7 @@ FETCH:
 			curBytes, err := cur.MarshalBinary()
 			if err != nil {
 				logger.Debug("bzz download: marshal feed index failed", "error", err)
+				logger.Error(nil, "bzz download: marshal index failed")
 				jsonhttp.InternalServerError(w, "marshal index")
 				return
 			}
@@ -168,6 +178,7 @@ FETCH:
 			}
 		}
 		logger.Debug("bzz download: address not found or incorrect", "address", address, "path", pathVar)
+		logger.Error(nil, "address not found or incorrect")
 		jsonhttp.NotFound(w, "address not found or incorrect")
 		return
 	}
@@ -175,6 +186,7 @@ FETCH:
 	entry, err := m.Lookup(ctx, pathVar)
 	if err != nil {
 		logger.Debug("bzz download: invalid path", "address", address, "path", pathVar, "error", err)
+		logger.Error(nil, "bzz download: invalid path")
 		switch {
 		case errors.Is(err, manifest.ErrNotFound):
 			if !strings.HasPrefix(pathVar, "/") {

@@ -18,7 +18,9 @@ import (
 
 	"github.com/ethersphere/bee/v2/pkg/cac"
 	"github.com/ethersphere/bee/v2/pkg/log"
+	"github.com/ethersphere/bee/v2/pkg/storage"
 	"github.com/ethersphere/bee/v2/pkg/swarm"
+	"github.com/ethersphere/bee/v2/pkg/topology"
 )
 
 // TestOperatorErrorLogs checks that the routes the envelope serves itself
@@ -34,6 +36,11 @@ func TestOperatorErrorLogs(t *testing.T) {
 	// Distinct chunks, more than the small batch below has slots for.
 	overissue := make([]byte, 5*swarm.ChunkSize)
 	_, _ = rand.Read(overissue)
+	// A collection with no index document, for the /bzz downloads.
+	site := newChunkStore()
+	siteRef := site.storeManifest(t, []siteFile{{"a.txt", "a", fileMeta("a.txt", "text/plain")}}, nil).String()
+	withSite := func(_ *stampingEnv, c *fakeChunks) { c.chunks = site.chunks }
+	noRedundancy := map[string]string{"Swarm-Redundancy-Level": "0"}
 
 	tests := []struct {
 		name   string
@@ -193,6 +200,53 @@ func TestOperatorErrorLogs(t *testing.T) {
 			want:   "access control download failed",
 		},
 		{
+			name:   "bytes download missing",
+			method: http.MethodGet,
+			path:   func(*stampingEnv) string { return "/bytes/" + unknownRef },
+			header: noRedundancy,
+			want:   storage.ErrNotFound.Error(),
+		},
+		{
+			name:   "bytes download no peers",
+			setup:  func(_ *stampingEnv, c *fakeChunks) { c.err = topology.ErrNotFound },
+			method: http.MethodGet,
+			path:   func(*stampingEnv) string { return "/bytes/" + unknownRef },
+			header: noRedundancy,
+			want:   topology.ErrNotFound.Error(),
+		},
+		{
+			name:   "bytes download unexpected",
+			setup:  func(_ *stampingEnv, c *fakeChunks) { c.err = errors.New("get failed") },
+			method: http.MethodGet,
+			path:   func(*stampingEnv) string { return "/bytes/" + unknownRef },
+			header: noRedundancy,
+			want:   "api download: unexpected error",
+		},
+		{
+			name:   "bzz download no index document",
+			setup:  withSite,
+			method: http.MethodGet,
+			path:   func(*stampingEnv) string { return "/bzz/" + siteRef + "/" },
+			header: noRedundancy,
+			want:   "address not found or incorrect",
+		},
+		{
+			name:   "bzz download no such path",
+			setup:  withSite,
+			method: http.MethodGet,
+			path:   func(*stampingEnv) string { return "/bzz/" + siteRef + "/b.txt" },
+			header: noRedundancy,
+			want:   "bzz download: invalid path",
+		},
+		{
+			name:   "bzz download entry missing",
+			setup:  func(_ *stampingEnv, c *fakeChunks) { c.chunks = withoutFile(site.chunks, "a") },
+			method: http.MethodGet,
+			path:   func(*stampingEnv) string { return "/bzz/" + siteRef + "/a.txt" },
+			header: noRedundancy,
+			want:   storage.ErrNotFound.Error(),
+		},
+		{
 			name:   "grantee body",
 			method: http.MethodPost,
 			path:   func(*stampingEnv) string { return "/grantee" },
@@ -317,4 +371,17 @@ func TestOperatorErrorLogs(t *testing.T) {
 			}
 		})
 	}
+}
+
+// withoutFile returns a copy of chunks without the chunk of a file whose
+// whole body, of less than a chunk, is body.
+func withoutFile(chunks map[string][]byte, body string) map[string][]byte {
+	ch, _ := cac.New([]byte(body))
+	out := make(map[string][]byte, len(chunks))
+	for k, v := range chunks {
+		if k != ch.Address().String() {
+			out[k] = v
+		}
+	}
+	return out
 }

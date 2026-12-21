@@ -207,6 +207,7 @@ func (api *Api) serveJoined(w http.ResponseWriter, r *http.Request, req download
 	ctx, err := getter.SetConfigInContext(r.Context(), req.strategy, req.fallback, req.timeout, logger)
 	if err != nil {
 		// inProcessDownload already parsed the timeout; kept as bee answers.
+		logger.Error(err, err.Error())
 		jsonhttp.BadRequest(w, "could not parse headers")
 		return
 	}
@@ -224,12 +225,15 @@ func (api *Api) serveJoined(w http.ResponseWriter, r *http.Request, req download
 		switch {
 		case errors.Is(err, storage.ErrNotFound):
 			logger.Debug("api download: not found", "address", reference, "error", err)
+			logger.Error(nil, err.Error())
 			jsonhttp.NotFound(w, nil)
 		case errors.Is(err, topology.ErrNotFound):
 			logger.Debug("api download: no peers available", "address", reference, "error", err)
+			logger.Error(nil, err.Error())
 			jsonhttp.ServiceUnavailable(w, "content could not be retrieved because no usable peer was available")
 		default:
 			logger.Debug("api download: unexpected error", "address", reference, "error", err)
+			logger.Error(nil, "api download: unexpected error")
 			jsonhttp.InternalServerError(w, "joiner failed")
 		}
 		return
