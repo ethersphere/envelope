@@ -1,0 +1,182 @@
+name: Beekeeper
+
+# Runs bee's beekeeper integration checks against the envelope: a local k3s
+# cluster of nodes that each run the envelope in place of bee. Beekeeper and
+# the cluster's ingress talk to port 1633 as they do with bee; there the
+# envelope listens, and bee's own API moves to the pod's loopback, so every
+# request a check makes goes through the envelope. Started by hand while the
+# run is new.
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+# The same cluster, tools and build overrides as bee's Beekeeper workflow.
+env:
+  GOWORK: "off"
+  K3S_VERSION: "v1.35.6+k3s1"
+  K3D_VERSION: "v5.9.0"
+  REPLICA: 3
+  SETUP_CONTRACT_IMAGE: "ethersphere/bee-localchain"
+  SETUP_CONTRACT_IMAGE_TAG: "0.9.4"
+  BEELOCAL_BRANCH: "main"
+  BEEKEEPER_BRANCH: "master"
+  BEEKEEPER_METRICS_ENABLED: false
+  REACHABILITY_OVERRIDE_PUBLIC: true
+  BATCHFACTOR_OVERRIDE_PUBLIC: 2
+  TIMEOUT: 30m
+
+jobs:
+  beekeeper:
+    name: Integration tests
+    runs-on: ubuntu-latest
+    # Bee's checkout is where beelocal builds the image and where the cluster
+    # tools run from.
+    defaults:
+      run:
+        working-directory: bee
+    steps:
+      - name: Checkout envelope
+        uses: actions/checkout@v7
+        with:
+          path: envelope
+      - name: Read bee commit
+        run: echo "BEE_COMMIT=$(cat envelope/BEE_COMMIT)" >> "$GITHUB_ENV"
+        working-directory: .
+      # go.mod replaces bee with ../bee, at the commit in BEE_COMMIT.
+      - name: Checkout bee
+        uses: actions/checkout@v7
+        with:
+          repository: ethersphere/bee
+          ref: ${{ env.BEE_COMMIT }}
+          path: bee
+      - name: Setup Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: envelope/go.mod
+          cache-dependency-path: envelope/go.sum
+      - name: Cache k3s
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            /tmp/k3s-${{ env.K3S_VERSION }}
+          key: k3s-${{ env.K3S_VERSION }}
+      # Bee's CI patches: batches shallower than depth 17 for the small test
+      # cluster, and no multiplexed retrieval forwards. The envelope keeps its
+      # own copy of the depth limit, so it gets the same change; otherwise it
+      # would leave those batch buys to bee.
+      - name: Apply bee's CI patches
+        run: |
+          patch pkg/api/postage.go .github/patches/postage_api.patch
+          patch pkg/retrieval/retrieval.go .github/patches/retrieval.patch
+          sed -i 's/^const minBatchDepth = 17$/const minBatchDepth = 1/' ../envelope/internal/envapi/stamps_write.go
+          grep -q '^const minBatchDepth = 1$' ../envelope/internal/envapi/stamps_write.go
+      # beelocal builds the node image from the binary named bee, with bee's
+      # Dockerfile.goreleaser, and beekeeper starts it with
+      # "bee start --config=.bee.yaml", which sets api-addr to :1633.
+      # Environment variables come before the config file, so these two put
+      # the envelope on 1633 and bee's API on the pod's loopback.
+      - name: Build the envelope as the node image's bee
+        run: |
+          make -C ../envelope binary
+          cp ../envelope/dist/envelope bee
+          echo 'ENV BEE_ENVELOPE_API_ADDR=:1633 BEE_API_ADDR=127.0.0.1:1635' >> Dockerfile.goreleaser
+          ./bee envelope-info
+      - name: Install beekeeper
+        run: |
+          timeout ${TIMEOUT} make beekeeper BEEKEEPER_INSTALL_DIR=$(pwd)
+          sudo mv beekeeper /usr/local/bin/beekeeper
+          beekeeper version --log-verbosity 0
+      - name: Prepare local cluster
+        run: |
+          timeout ${TIMEOUT} make beelocal OPTS='ci skip-vet' ACTION=prepare
+      - name: Set kube config
+        run: |
+          mkdir -p ~/.kube
+          cp /etc/rancher/k3s/k3s.yaml ~/.kube/config
+      - name: Set local cluster
+        run: |
+          timeout ${TIMEOUT} make deploylocal BEEKEEPER_CLUSTER=local-dns
+      # Only the envelope answers /envelope/ping, so this shows each node's
+      # port 1633 is the envelope's.
+      - name: Check the envelope serves port 1633
+        run: |
+          for node in $(beekeeper print nodes --cluster-name local-dns --log-verbosity 0 | grep -E '^bee-[0-9]+$'); do
+            got=$(timeout 2m bash -c "until curl -sf http://${node}.localhost/envelope/ping; do sleep 1; done")
+            echo "${node}: ${got}"
+            test "${got}" = pong
+          done
+      - name: Test pingpong
+        run: timeout ${TIMEOUT} bash -c 'until beekeeper check --cluster-name local-dns --checks ci-pingpong; do echo "waiting for pingpong..."; sleep .3; done'
+      - name: Test fullconnectivity
+        run: timeout ${TIMEOUT} bash -c 'until beekeeper check --cluster-name local-dns --checks=ci-full-connectivity; do echo "waiting for full connectivity..."; sleep .3; done'
+      - name: Test settlements
+        run: timeout ${TIMEOUT} beekeeper check --cluster-name local-dns --checks=ci-settlements
+      - name: Sleep for time allowance to replenish
+        run: sleep 2
+      - name: Test pss
+        run: timeout ${TIMEOUT} beekeeper check --cluster-name local-dns --checks=ci-pss
+      - name: Test soc
+        run: timeout ${TIMEOUT} beekeeper check --cluster-name local-dns --checks=ci-soc
+      - name: Test gsoc
+        run: timeout ${TIMEOUT} beekeeper check --cluster-name local-dns --checks=ci-gsoc
+      - name: Test chunk stream
+        run: timeout ${TIMEOUT} beekeeper check --cluster-name local-dns --checks=ci-chunk-stream
+      - name: Test bps
+        run: timeout ${TIMEOUT} beekeeper check --cluster-name local-dns --checks=ci-bps
+      - name: Test pushsync (chunks)
+        run: timeout ${TIMEOUT} beekeeper check --cluster-name local-dns --checks=ci-pushsync-chunks
+      - name: Test pushsync (light mode chunks)
+        run: timeout ${TIMEOUT} beekeeper check --cluster-name local-dns --checks=ci-pushsync-light-chunks
+      - name: Test retrieval
+        run: timeout ${TIMEOUT} beekeeper check --cluster-name local-dns --checks=ci-retrieval
+      - name: Test manifest
+        run: timeout ${TIMEOUT} beekeeper check --cluster-name local-dns --checks=ci-manifest
+      - name: Test manifest v1
+        run: timeout ${TIMEOUT} beekeeper check --cluster-name local-dns --checks=ci-manifest-v1
+      - name: Test postage stamps
+        run: timeout ${TIMEOUT} beekeeper check --cluster-name local-dns --checks ci-postage
+      - name: Test staking
+        run: timeout ${TIMEOUT} beekeeper check --cluster-name local-dns --checks ci-stake
+      - name: Test withdraw
+        run: timeout ${TIMEOUT} bash -c 'until beekeeper check --cluster-name local-dns --checks ci-withdraw; do echo "waiting for withdraw..."; sleep .3; done'
+      - name: Test redundancy
+        run: timeout ${TIMEOUT} beekeeper check --cluster-name local-dns --checks ci-redundancy
+      - name: Test act
+        run: timeout ${TIMEOUT} bash -c 'until beekeeper check --cluster-name local-dns --checks ci-act; do echo "waiting for act..."; sleep .3; done'
+      - name: Test feeds v1
+        run: timeout ${TIMEOUT} beekeeper check --cluster-name local-dns --checks=ci-feed-v1
+      - name: Test feeds
+        run: timeout ${TIMEOUT} beekeeper check --cluster-name local-dns --checks=ci-feed
+      # Bee's API logs this line (at debug level; the cluster logs at trace)
+      # the first time it stamps with the node key for a request. Through the
+      # envelope it must never come: the envelope stamps every upload itself,
+      # as the conformance run checks too.
+      - name: Collect node logs
+        if: ${{ !cancelled() }}
+        run: |
+          mkdir -p ../node-logs
+          for pod in $(kubectl get pods -n local -o name); do
+            kubectl logs -n local "${pod}" --all-containers > "../node-logs/${pod#pod/}.log" 2>&1 || true
+          done
+          ls -l ../node-logs
+      - name: Check bee's API stamped nothing
+        run: |
+          stamped='"msg"="api stamping with the node key"'
+          if grep -alF "${stamped}" ../node-logs/*.log; then
+            echo "bee's API stamped a request that came through the envelope:"
+            grep -aF "${stamped}" ../node-logs/*.log
+            exit 1
+          fi
+          echo "envelope requests served in-process: $(cat ../node-logs/*.log | grep -ac '"msg"="envelope api access"')"
+          echo "no request through the envelope reached bee's stamping"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        if: failure()
+        with:
+          name: node-logs
+          path: node-logs/
