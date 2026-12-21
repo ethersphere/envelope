@@ -27,6 +27,7 @@ import (
 
 	"github.com/ethersphere/bee/v2/pkg/log"
 	"github.com/ethersphere/bee/v2/pkg/node"
+	"github.com/ethersphere/bee/v2/pkg/storage"
 	"github.com/ethersphere/bee/v2/pkg/swarm"
 	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
@@ -73,6 +74,10 @@ type Api struct {
 	uploads node.Uploads
 	// pins is the node's pin store, for the pin API; nil when no node.
 	pins node.Pinning
+	// cache puts chunks in the node's cache: the chunks that reads recover
+	// from parity go there, as in bee, so a later read finds them; nil when
+	// no node.
+	cache storage.Putter
 	// pinCheckAll is set while a GET /pins/check of every pin runs.
 	pinCheckAll atomic.Bool
 	// stewardship is the node's network retrievability check, for
@@ -335,6 +340,7 @@ func (s *Server) serveNode(b *node.Bee, cfg *viper.Viper) error {
 	api.stamping = b.Stamping
 	api.uploads = b.Uploads
 	api.pins = b.Pinning
+	api.cache = b.Cache
 	api.stewardship = b.Stewardship
 	api.access = b.AccessControl
 	api.batches = newBatchWrites(b.Stamping)
@@ -387,6 +393,7 @@ func checkSeams(b *node.Bee) error {
 		{"Stamping", b.Stamping == nil},
 		{"Uploads", b.Uploads == nil},
 		{"Pinning", b.Pinning == nil},
+		{"Cache", b.Cache == nil},
 		{"Stewardship", b.Stewardship == nil},
 		{"AccessControl", b.AccessControl == nil},
 	} {

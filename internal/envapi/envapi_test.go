@@ -349,6 +349,7 @@ func TestStopEndsLongUploads(t *testing.T) {
 		Stamping:      e.stamping,
 		Uploads:       newUploadStore(t),
 		Pinning:       &testPins{},
+		Cache:         discardPutter{},
 		Stewardship:   &fakeStewardship{},
 		AccessControl: &node.AccessControl{},
 	}
@@ -491,6 +492,7 @@ func TestStartNeedsSeams(t *testing.T) {
 			Stamping:      &node.Stamping{},
 			Uploads:       newUploadStore(t),
 			Pinning:       &testPins{},
+			Cache:         discardPutter{},
 			Stewardship:   &fakeStewardship{},
 			AccessControl: &node.AccessControl{},
 		}
@@ -505,6 +507,7 @@ func TestStartNeedsSeams(t *testing.T) {
 		{"Stamping", func(b *node.Bee) { b.Stamping = nil }},
 		{"Uploads", func(b *node.Bee) { b.Uploads = nil }},
 		{"Pinning", func(b *node.Bee) { b.Pinning = nil }},
+		{"Cache", func(b *node.Bee) { b.Cache = nil }},
 		{"Stewardship", func(b *node.Bee) { b.Stewardship = nil }},
 		{"AccessControl", func(b *node.Bee) { b.AccessControl = nil }},
 	} {

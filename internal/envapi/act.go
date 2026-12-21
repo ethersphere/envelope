@@ -80,7 +80,7 @@ func parseACTDownload(r *http.Request) (act *actDownload, ok bool) {
 // the access control trie through the node's RPC service, and answers as bee
 // does when it can't. ok is false once it has answered.
 func (api *Api) actDecrypt(w http.ResponseWriter, r *http.Request, req download) (swarm.Address, bool) {
-	ls := loadsave.NewReadonly(rpcChunkGetter{rpc: api.chunks}, discardPutter{}, req.rLevel)
+	ls := loadsave.NewReadonly(rpcChunkGetter{rpc: api.chunks}, api.recovered(), req.rLevel)
 	reference, err := api.access.DownloadHandler(r.Context(), ls, req.address, req.act.publisher, req.act.history, req.act.timestamp)
 	if err != nil {
 		api.log().Debug("access control download failed", "error", err)
@@ -126,7 +126,7 @@ func isEmptyReference(ref swarm.Address) bool {
 // and existing ones are read through the node's RPC service. A new history
 // and trie are ended in putter, as bee ends them in the upload session.
 func (api *Api) actEncrypt(ctx context.Context, putter splitPutter, reference, history swarm.Address, rLevel redundancy.Level) (encrypted, newHistory swarm.Address, err error) {
-	ls := loadsave.New(rpcChunkGetter{rpc: api.chunks}, discardPutter{}, func() pipeline.Interface {
+	ls := loadsave.New(rpcChunkGetter{rpc: api.chunks}, api.recovered(), func() pipeline.Interface {
 		return builder.NewPipelineBuilder(ctx, putter, false, redundancy.NONE)
 	}, rLevel)
 	storageRef, newHistory, encrypted, err := api.access.UploadHandler(ctx, ls, reference, api.access.Publisher, history)

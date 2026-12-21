@@ -170,7 +170,7 @@ func (api *Api) inProcessGranteeGet(r *http.Request) (granteeRead, bool) {
 // grantee list with the node's key, reading it through the node's RPC
 // service, and answers with the grantees' compressed public keys.
 func (api *Api) granteeGetHandler(w http.ResponseWriter, r *http.Request, req granteeRead) {
-	ls := loadsave.NewReadonly(rpcChunkGetter{rpc: api.chunks}, discardPutter{}, req.rLevel)
+	ls := loadsave.NewReadonly(rpcChunkGetter{rpc: api.chunks}, api.recovered(), req.rLevel)
 	grantees, err := api.access.Get(r.Context(), ls, api.access.Publisher, req.list)
 	if err != nil {
 		api.log().Debug("could not get grantees", "error", err)
@@ -363,7 +363,7 @@ func parseGranteeKeys(list []string) ([]*ecdsa.PublicKey, error) {
 // putter, without redundancy, encrypted for the grantee list, as bee's
 // grantee handlers do.
 func (api *Api) granteeLoadSaver(ctx context.Context, putter splitPutter, encrypt bool, rLevel redundancy.Level) file.LoadSaver {
-	return loadsave.New(rpcChunkGetter{rpc: api.chunks}, discardPutter{}, func() pipeline.Interface {
+	return loadsave.New(rpcChunkGetter{rpc: api.chunks}, api.recovered(), func() pipeline.Interface {
 		return builder.NewPipelineBuilder(ctx, putter, encrypt, redundancy.NONE)
 	}, rLevel)
 }

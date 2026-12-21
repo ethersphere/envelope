@@ -192,7 +192,7 @@ func (api *Api) reupload(ctx context.Context, root swarm.Address, stamper postag
 		}))
 	}
 
-	if err := traversal.New(read, discardPutter{}).Traverse(ctx, root, fn, rLevel, opts...); err != nil {
+	if err := traversal.New(read, api.recovered()).Traverse(ctx, root, fn, rLevel, opts...); err != nil {
 		pushes.cleanup()
 		return fmt.Errorf("traversal of %s: %w", root, err)
 	}

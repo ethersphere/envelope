@@ -170,9 +170,8 @@ func parseDownloadHeaders(r *http.Request, req *download) bool {
 // instead of bee's HTTP API, and answers with the same statuses, headers and
 // body, Range and conditional requests included.
 //
-// One difference: chunks recovered from erasure-coded parity are not put in
-// the node's cache, as the RPC service has no way to cache a chunk yet
-// (CacheChunk, step 2a of the Bee Diet migration). The response is the same.
+// Chunks recovered from erasure-coded parity are put in the node's cache,
+// as bee does.
 //
 // An ACT download decrypts the reference first, as bee's
 // actDecryptionHandler does, and joins the data at the decrypted one, which
@@ -217,9 +216,9 @@ func (api *Api) serveJoined(w http.ResponseWriter, r *http.Request, req download
 		size   int64
 	)
 	if rootCh != nil {
-		reader, size, err = joiner.NewJoiner(ctx, rpcChunkGetter{rpc: api.chunks}, discardPutter{}, reference, rootCh)
+		reader, size, err = joiner.NewJoiner(ctx, rpcChunkGetter{rpc: api.chunks}, api.recovered(), reference, rootCh)
 	} else {
-		reader, size, err = joiner.New(ctx, rpcChunkGetter{rpc: api.chunks}, discardPutter{}, reference, req.rLevel)
+		reader, size, err = joiner.New(ctx, rpcChunkGetter{rpc: api.chunks}, api.recovered(), reference, req.rLevel)
 	}
 	if err != nil {
 		switch {
@@ -283,8 +282,19 @@ func (g rpcChunkGetter) Get(ctx context.Context, addr swarm.Address) (swarm.Chun
 	return g.rpc.Get(ctx, addr)
 }
 
-// discardPutter takes the chunks the joiner recovers from parity and drops
-// them. The joiner serves them from memory either way.
+// recovered is where reads put the chunks they recover from parity: the
+// node's cache, as bee does. Without it a second read of the same content
+// recovers the chunks again, and the network's short memory of the fetches
+// that failed the first time can make that fail. Tests without a node drop
+// the chunks.
+func (api *Api) recovered() storage.Putter {
+	if api.cache == nil {
+		return discardPutter{}
+	}
+	return api.cache
+}
+
+// discardPutter takes the chunks a read recovers from parity and drops them.
 type discardPutter struct{}
 
 func (discardPutter) Put(context.Context, swarm.Chunk) error { return nil }

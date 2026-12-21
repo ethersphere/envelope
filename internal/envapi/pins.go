@@ -139,7 +139,7 @@ func (api *Api) pinHandler(w http.ResponseWriter, r *http.Request, req pinReques
 		mu     sync.Mutex
 		wg     sync.WaitGroup
 	)
-	err = traversal.New(getter, discardPutter{}).Traverse(ctx, req.ref, func(addr swarm.Address) error {
+	err = traversal.New(getter, api.recovered()).Traverse(ctx, req.ref, func(addr swarm.Address) error {
 		mu.Lock()
 		failed := errPut
 		mu.Unlock()

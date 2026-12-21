@@ -144,6 +144,7 @@ func TestStartWaitsForPeers(t *testing.T) {
 		Stamping:      &node.Stamping{},
 		Uploads:       newUploadStore(t),
 		Pinning:       &testPins{},
+		Cache:         discardPutter{},
 		Stewardship:   &fakeStewardship{},
 		AccessControl: &node.AccessControl{},
 	}, cfg)

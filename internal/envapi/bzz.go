@@ -51,8 +51,7 @@ func bzzRedirectHandler(w http.ResponseWriter, r *http.Request) {
 // HTTP API. Statuses, messages and headers are bee's.
 //
 // As for /bytes, the node's Get always caches, so Swarm-Cache: false goes to
-// bee, and chunks recovered from parity are not put in the node's cache (no
-// CacheChunk yet); the response is the same.
+// bee, and chunks recovered from parity are put in the node's cache.
 //
 // An ACT download decrypts the reference first, as bee's
 // actDecryptionHandler does for /bzz too, and reads the manifest at the
@@ -83,7 +82,7 @@ func (api *Api) bzzGetHandler(w http.ResponseWriter, r *http.Request, req downlo
 	}
 
 	download := rpcChunkGetter{rpc: api.chunks}
-	ls := loadsave.NewReadonly(download, discardPutter{}, req.rLevel)
+	ls := loadsave.NewReadonly(download, api.recovered(), req.rLevel)
 	feedDereferenced := false
 
 FETCH:
@@ -151,7 +150,7 @@ FETCH:
 			}
 
 			address = wc.Address()
-			ls = loadsave.NewReadonlyWithRootCh(download, discardPutter{}, wc, req.rLevel)
+			ls = loadsave.NewReadonlyWithRootCh(download, api.recovered(), wc, req.rLevel)
 			feedDereferenced = true
 			curBytes, err := cur.MarshalBinary()
 			if err != nil {
