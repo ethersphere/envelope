@@ -89,6 +89,7 @@ jobs:
           ./bee envelope-info
       - name: Install beekeeper
         run: |
+          export PATH=$(pwd):$PATH
           timeout ${TIMEOUT} make beekeeper BEEKEEPER_INSTALL_DIR=$(pwd)
           sudo mv beekeeper /usr/local/bin/beekeeper
           beekeeper version --log-verbosity 0
