@@ -421,7 +421,6 @@ func TestChunkGetDirect(t *testing.T) {
 		{"not found", store, missing, http.StatusNotFound, nil},
 		{"no peers", &fakeChunks{err: topology.ErrNotFound}, found, http.StatusServiceUnavailable, nil},
 		{"other error", &fakeChunks{err: io.ErrUnexpectedEOF}, found, http.StatusInternalServerError, nil},
-		{"no node", nil, found, http.StatusServiceUnavailable, nil},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

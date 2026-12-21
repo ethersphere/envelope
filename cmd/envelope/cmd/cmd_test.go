@@ -6,13 +6,21 @@ package cmd_test
 
 import (
 	"bytes"
+	"errors"
+	"io"
+	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ethersphere/bee/v2"
 	beecmd "github.com/ethersphere/bee/v2/cmd/bee/cmd"
+	"github.com/ethersphere/bee/v2/pkg/node"
+	"github.com/ethersphere/bee/v2/pkg/postage"
+	"github.com/ethersphere/bee/v2/pkg/storage"
 	"github.com/ethersphere/envelope/cmd/envelope/cmd"
 )
 
@@ -82,5 +90,74 @@ func TestEnvelopeInfo(t *testing.T) {
 		if !strings.Contains(out.String(), want) {
 			t.Fatalf("envelope-info output lacks %q:\n%s", want, out.String())
 		}
+	}
+}
+
+// TestStartPortAnswersWhileNodeStarts checks that envelope start opens the
+// envelope's port before the node is built, so that clients reach bee's
+// answers through it while the node starts, and that the port closes when
+// the node's build ends.
+func TestStartPortAnswersWhileNodeStarts(t *testing.T) {
+	ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	envAddr := ln.Addr().String()
+	_ = ln.Close()
+
+	buildErr := errors.New("stop the build here")
+	var pingDuringBuild string
+	c, err := cmd.NewCommand(
+		beecmd.WithHomeDir(t.TempDir()),
+		beecmd.WithArgs("start",
+			"--data-dir", t.TempDir(),
+			"--password", "test",
+			"--mainnet=false",
+			"--network-id", "10",
+			"--node-mode", "ultra-light",
+			"--bootnode", "",
+			"--api-addr", "127.0.0.1:0",
+			"--p2p-addr", "127.0.0.1:0",
+			"--envelope-api-addr", envAddr,
+			"--verbosity", "0",
+		),
+		beecmd.WithOutput(io.Discard),
+		// The node opens its stamping state while it is built: the port must
+		// already answer then.
+		beecmd.WithOpenStamping(func(node.StampingParams) (storage.Store, postage.Service, error) {
+			req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+envAddr+"/envelope/ping", nil)
+			if err != nil {
+				return nil, nil, err
+			}
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				pingDuringBuild = err.Error()
+				return nil, nil, buildErr
+			}
+			body, _ := io.ReadAll(resp.Body)
+			resp.Body.Close()
+			pingDuringBuild = strings.TrimSpace(string(body))
+			return nil, nil, buildErr
+		}),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = c.Execute()
+
+	if pingDuringBuild != "pong" {
+		t.Fatalf("GET /envelope/ping while the node was built: %q, want pong", pingDuringBuild)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		conn, err := (&net.Dialer{Timeout: time.Second}).DialContext(t.Context(), "tcp", envAddr)
+		if err != nil {
+			return
+		}
+		_ = conn.Close()
+		if time.Now().After(deadline) {
+			t.Fatal("the envelope's port still open after the node's build ended")
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 }

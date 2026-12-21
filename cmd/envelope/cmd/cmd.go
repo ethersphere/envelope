@@ -24,6 +24,7 @@ func NewCommand(opts ...beecmd.Option) (*beecmd.Command, error) {
 		beecmd.WithCommandFlags("start", envapi.Flags),
 		// printconfig lists and validates the same keys as start.
 		beecmd.WithCommandFlags("printconfig", envapi.Flags),
+		beecmd.WithPreNodeStart(srv.PreStart),
 		beecmd.WithPostNodeStart(srv.Start),
 		// Stop the envelope's API before the node closes the stamping state
 		// its requests use.

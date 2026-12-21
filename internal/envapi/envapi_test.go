@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ethersphere/bee/v2/pkg/cac"
 	"github.com/ethersphere/bee/v2/pkg/node"
 	"github.com/ethersphere/bee/v2/pkg/postage"
 	"github.com/ethersphere/bee/v2/pkg/swarm"
@@ -92,6 +93,84 @@ func TestStartServesPingAndShutsDown(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 	t.Fatal("server still serving after context cancel")
+}
+
+// TestPreStartForwardsUntilNode checks that the port PreStart opens answers
+// while the node starts, with bee's answers for every route, the ones the
+// envelope serves itself included; that the node's router then takes over;
+// and that no router takes over once the envelope has stopped.
+func TestPreStartForwardsUntilNode(t *testing.T) {
+	fb := &fakeBee{}
+	bee := httptest.NewServer(fb)
+	defer bee.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	cfg := viper.New()
+	cfg.Set(optionEnvelopeAPIAddr, "127.0.0.1:0")
+	cfg.Set(optionBeeAPIAddr, strings.TrimPrefix(bee.URL, "http://"))
+
+	s := &Server{}
+	if err := s.PreStart(ctx, cfg); err != nil {
+		t.Fatalf("pre-start: %v", err)
+	}
+	ch, _ := cac.New([]byte("served by the node"))
+	base := "http://" + s.addr
+
+	get := func(path string) (*http.Response, string) {
+		t.Helper()
+		resp, err := httpGet(t, base+path)
+		if err != nil {
+			t.Fatalf("GET %s: %v", path, err)
+		}
+		defer resp.Body.Close()
+		body, _ := io.ReadAll(resp.Body)
+		return resp, string(body)
+	}
+
+	// The node is starting: bee answers, also for a route the envelope
+	// serves itself once the node is up.
+	for _, path := range []string{"/addresses", "/chunks/" + ch.Address().String()} {
+		if resp, _ := get(path); resp.Header.Get("X-From-Bee") != "yes" || fb.path != path {
+			t.Fatalf("GET %s before the node: answered by the envelope (bee got %q), want bee", path, fb.path)
+		}
+	}
+
+	// The node is up: the envelope serves the chunk from it.
+	api := s.newAPI(cfg)
+	api.chunks = &fakeChunks{chunks: map[string][]byte{ch.Address().String(): ch.Data()}}
+	if !s.use(api) {
+		t.Fatal("the node's router was not used")
+	}
+	fb.path = ""
+	resp, body := get("/chunks/" + ch.Address().String())
+	if resp.StatusCode != http.StatusOK || resp.Header.Get("X-From-Bee") != "" || fb.path != "" {
+		t.Fatalf("GET /chunks after the node: status %d, bee got %q; want 200 from the envelope", resp.StatusCode, fb.path)
+	}
+	if body != string(ch.Data()) {
+		t.Fatalf("GET /chunks after the node: body %q, want the chunk's data", body)
+	}
+
+	if err := s.Stop(); err != nil {
+		t.Fatalf("stop: %v", err)
+	}
+	if s.use(s.newAPI(cfg)) {
+		t.Fatal("a router was used after Stop")
+	}
+}
+
+// TestPreStartListenError checks that PreStart returns the error of a port
+// it can't listen on, so the node doesn't start.
+func TestPreStartListenError(t *testing.T) {
+	ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	cfg := viper.New()
+	cfg.Set(optionEnvelopeAPIAddr, ln.Addr().String())
+	if err := (&Server{}).PreStart(t.Context(), cfg); err == nil || !strings.Contains(err.Error(), "envelope api listen") {
+		t.Fatalf("got error %v, want the listen error", err)
+	}
 }
 
 func TestPingRouteHandler(t *testing.T) {

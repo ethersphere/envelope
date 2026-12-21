@@ -359,7 +359,6 @@ func funcAnswers(fset *token.FileSet, fn *ast.FuncDecl, consts map[string]string
 // envelopeOwnAnswers are the answers of the envelope's own: no bee route
 // answers them, and each says why.
 var envelopeOwnAnswers = map[string]string{
-	`503 "node not available"`:    "an envelope without an embedded node; bee always has its node",
 	`400 "invalid chunk address"`: "not reached: the router sends a malformed address to bee, which answers it",
 	`400 "stamp is invalid"`:      "D7 in docs/differences.md: bee accepts the stamp, the network refuses the chunk",
 }

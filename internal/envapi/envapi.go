@@ -107,16 +107,25 @@ func Flags(fs *pflag.FlagSet) {
 	fs.String(optionEnvelopeAPIAddr, defaultEnvelopeAPIAddr, "envelope API listen address (e.g. 0.0.0.0:1733 for all interfaces)")
 }
 
-// Server is the envelope's HTTP API. Its Start and Stop are bee's
-// post-node-start and pre-node-shutdown hooks.
+// Server is the envelope's HTTP API. Its PreStart, Start and Stop are bee's
+// pre-node-start, post-node-start and pre-node-shutdown hooks.
 type Server struct {
 	mu   sync.Mutex
-	srv  *http.Server // nil until started
+	srv  *http.Server // nil until listening
 	gate *stampGate   // the API's stamping, closed by Stop
 	// streams are the API's chunk streams, ended first by Stop.
 	streams *streamSet
 	// resolver is closed by Stop, once no request uses it; nil when no node.
 	resolver io.Closer
+	// router serves the requests: until the node is up, one that forwards
+	// everything to bee; then the full one (use).
+	router atomic.Pointer[http.Handler]
+	// addr, logger and beeURL are set by listen, for start and newAPI.
+	addr   string
+	logger log.Logger
+	beeURL *url.URL
+	// stopped is set by Stop: a router built after it is not used.
+	stopped bool
 
 	running atomic.Int64  // requests being handled
 	timeout time.Duration // for each stage of Stop; zero is shutdownTimeout
@@ -128,10 +137,21 @@ type Server struct {
 	stopErr  error
 }
 
-// Start is the post-node-start hook. It boots the envelope's HTTP API in a
-// background goroutine bound to ctx and returns promptly, per the
-// WithPostNodeStart contract. A listen failure is returned synchronously so the
-// node start aborts cleanly.
+// PreStart is the pre-node-start hook. It opens the envelope's port before
+// the node is built, so that the port answers while the node starts, which
+// can take long (funding the chequebook, syncing postage): every request goes
+// to bee's API, which answers from the start, as a client of bee's port gets.
+// It serves in a background goroutine bound to ctx and returns promptly; a
+// listen failure is returned, so the node doesn't start.
+func (s *Server) PreStart(ctx context.Context, cfg *viper.Viper) error {
+	_, err := s.listen(ctx, cfg)
+	return err
+}
+
+// Start is the post-node-start hook. It moves the routes the envelope serves
+// itself in-process, with the running node, and returns promptly, per the
+// WithPostNodeStart contract. Without PreStart it first opens the port; a
+// listen failure is returned synchronously so the node start aborts cleanly.
 func (s *Server) Start(ctx context.Context, b *node.Bee, cfg *viper.Viper) error {
 	_, err := s.start(ctx, b, cfg)
 	return err
@@ -152,6 +172,7 @@ func (s *Server) Start(ctx context.Context, b *node.Bee, cfg *viper.Viper) error
 func (s *Server) Stop() error {
 	s.mu.Lock()
 	srv := s.srv
+	s.stopped = true
 	s.mu.Unlock()
 	if srv == nil {
 		return nil
@@ -165,13 +186,18 @@ func (s *Server) stop(srv *http.Server) error {
 	if timeout == 0 {
 		timeout = shutdownTimeout
 	}
+	// The router in use can't change now (stopped is set): its stamp gate
+	// and chunk streams are the ones to close.
+	s.mu.Lock()
+	gate, streams := s.gate, s.streams
+	s.mu.Unlock()
 	// The server's shutdown doesn't wait for hijacked connections: end the
 	// chunk streams first, with bee's close frame.
-	s.streams.close(timeout)
+	streams.close(timeout)
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	err := srv.Shutdown(ctx)
-	s.gate.close()
+	gate.close()
 	if err == nil {
 		s.closeResolver()
 		return nil
@@ -201,14 +227,37 @@ func (s *Server) closeResolver() {
 	}
 }
 
-// start performs the listen+serve and returns the bound address. It is the
-// testable core of Start: tests drive it with a nil node and an ephemeral port.
+// start opens the port unless PreStart did, then serves the node's routes,
+// and returns the bound address. It is the testable core of Start: tests
+// drive it with a nil node, which leaves every route to bee, and an
+// ephemeral port.
 func (s *Server) start(ctx context.Context, b *node.Bee, cfg *viper.Viper) (string, error) {
-	logger, err := newLogger(cfg)
-	if err != nil {
+	if err := checkSeams(b); err != nil {
 		return "", err
 	}
-	if err := checkSeams(b); err != nil {
+	s.mu.Lock()
+	srv := s.srv
+	s.mu.Unlock()
+	if srv == nil {
+		if _, err := s.listen(ctx, cfg); err != nil {
+			return "", err
+		}
+	}
+	if b != nil {
+		if err := s.serveNode(b, cfg); err != nil {
+			return "", err
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.addr, nil
+}
+
+// listen opens the envelope's port and serves it, in a background goroutine
+// bound to ctx, with a router that forwards every request to bee.
+func (s *Server) listen(ctx context.Context, cfg *viper.Viper) (string, error) {
+	logger, err := newLogger(cfg)
+	if err != nil {
 		return "", err
 	}
 	addr := cfg.GetString(optionEnvelopeAPIAddr)
@@ -221,44 +270,11 @@ func (s *Server) start(ctx context.Context, b *node.Bee, cfg *viper.Viper) (stri
 		_ = ln.Close()
 		return "", err
 	}
-	api := &Api{
-		logger:             logger,
-		beeURL:             beeURL,
-		corsAllowedOrigins: cfg.GetStringSlice(optionCORSAllowedOrigins),
-		gate:               &stampGate{},
-		streams:            newStreamSet(),
-	}
-	if b != nil {
-		delay := s.noPeerRetry
-		if delay == 0 {
-			delay = noPeerRetryDelay
-		}
-		api.chunks = waitForPeers{Chunks: b.Chunks, delay: delay}
-		api.rpc = b.Chunks
-		api.overlay = b.Overlay
-		api.stabilized = b.Stabilized
-		api.stamping = b.Stamping
-		api.uploads = b.Uploads
-		api.pins = b.Pinning
-		api.stewardship = b.Stewardship
-		api.access = b.AccessControl
-		api.batches = newBatchWrites(b.Stamping)
-		resolver, err := newResolver(cfg, logger)
-		if err != nil {
-			_ = ln.Close()
-			return "", err
-		}
-		api.resolver = resolver
-		s.mu.Lock()
-		s.resolver = resolver
-		s.mu.Unlock()
-	}
-	router := api.newRouter()
 	srv := &http.Server{
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			s.running.Add(1)
 			defer s.running.Add(-1)
-			router.ServeHTTP(w, r)
+			(*s.router.Load()).ServeHTTP(w, r)
 		}),
 		ReadHeaderTimeout: readHeaderTimeout,
 		IdleTimeout:       idleTimeout,
@@ -267,11 +283,15 @@ func (s *Server) start(ctx context.Context, b *node.Bee, cfg *viper.Viper) (stri
 
 	s.mu.Lock()
 	s.srv = srv
-	s.gate = api.gate
-	s.streams = api.streams
+	s.addr = ln.Addr().String()
+	s.logger = logger
+	s.beeURL = beeURL
 	s.mu.Unlock()
+	// No node yet: every route the envelope serves goes to bee.
+	s.use(s.newAPI(cfg))
 
-	// Also stop when ctx ends, for runs that stop without Stop.
+	// Also stop when ctx ends, for runs that stop without Stop, and for a
+	// node that is never built, whose pre-node-shutdown hook doesn't run.
 	go func() {
 		<-ctx.Done()
 		_ = s.Stop()
@@ -285,6 +305,67 @@ func (s *Server) start(ctx context.Context, b *node.Bee, cfg *viper.Viper) (stri
 
 	logger.Info("envelope api listening", "address", ln.Addr().String())
 	return ln.Addr().String(), nil
+}
+
+// newAPI returns an API that forwards to bee, without the node's services.
+func (s *Server) newAPI(cfg *viper.Viper) *Api {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return &Api{
+		logger:             s.logger,
+		beeURL:             s.beeURL,
+		corsAllowedOrigins: cfg.GetStringSlice(optionCORSAllowedOrigins),
+		gate:               &stampGate{},
+		streams:            newStreamSet(),
+	}
+}
+
+// serveNode switches the port to the router that serves the envelope's
+// routes in-process with the node's services.
+func (s *Server) serveNode(b *node.Bee, cfg *viper.Viper) error {
+	api := s.newAPI(cfg)
+	delay := s.noPeerRetry
+	if delay == 0 {
+		delay = noPeerRetryDelay
+	}
+	api.chunks = waitForPeers{Chunks: b.Chunks, delay: delay}
+	api.rpc = b.Chunks
+	api.overlay = b.Overlay
+	api.stabilized = b.Stabilized
+	api.stamping = b.Stamping
+	api.uploads = b.Uploads
+	api.pins = b.Pinning
+	api.stewardship = b.Stewardship
+	api.access = b.AccessControl
+	api.batches = newBatchWrites(b.Stamping)
+	resolver, err := newResolver(cfg, api.logger)
+	if err != nil {
+		return err
+	}
+	api.resolver = resolver
+	s.mu.Lock()
+	s.resolver = resolver
+	s.mu.Unlock()
+	if s.use(api) {
+		api.logger.Info("envelope api serving the node")
+	}
+	return nil
+}
+
+// use makes api's router the one that serves the port, with its stamp gate
+// and chunk streams the ones Stop closes. It reports false, and changes
+// nothing, once Stop has run.
+func (s *Server) use(api *Api) bool {
+	router := api.newRouter()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.stopped {
+		return false
+	}
+	s.gate = api.gate
+	s.streams = api.streams
+	s.router.Store(&router)
+	return true
 }
 
 // checkSeams returns an error naming each bee seam the envelope serves from

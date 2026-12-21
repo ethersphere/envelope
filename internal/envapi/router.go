@@ -182,7 +182,7 @@ func (api *Api) newRouter() http.Handler {
 
 	chunkGet := own(api.chunkGetHandler)
 	handleAPI("GET /chunks/{address}", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !servedInProcess(r) {
+		if api.chunks == nil || !servedInProcess(r) {
 			proxy.ServeHTTP(w, r)
 			return
 		}
@@ -617,13 +617,8 @@ func servedInProcess(r *http.Request) bool {
 // chunkGetHandler mirrors bee's GET /chunks/{address}, but fetches the chunk
 // directly from the embedded node's netstore (local lookup, then network
 // retrieval) instead of going over bee's HTTP API. The router only sends it
-// requests that pass servedInProcess.
+// requests that pass servedInProcess, and only once the node is up.
 func (api *Api) chunkGetHandler(w http.ResponseWriter, r *http.Request) {
-	if api.chunks == nil {
-		jsonhttp.ServiceUnavailable(w, "node not available")
-		return
-	}
-
 	address, err := swarm.ParseHexAddress(r.PathValue("address"))
 	if err != nil {
 		jsonhttp.BadRequest(w, "invalid chunk address")
