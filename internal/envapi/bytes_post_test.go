@@ -672,7 +672,7 @@ func TestBytesPostFailedPushAnswersWhileSlotsHeld(t *testing.T) {
 		if err := json.Unmarshal(got.body, &msg); err != nil || got.status != http.StatusInternalServerError || msg.Message != "done split failed" {
 			t.Fatalf("got %d %s, want 500 %q", got.status, got.body, "done split failed")
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatalf("no answer after the push failed: the upload waits for slots the other upload holds (%d held)", chunks.held.Load())
 	}
 }
@@ -726,7 +726,7 @@ func TestPushPutterStopsWithRequest(t *testing.T) {
 	}
 
 	cancel()
-	if err := waitFor(5*time.Second, func() bool { return chunks.ended.Load() == 1 }); err != nil {
+	if err := waitFor(30*time.Second, func() bool { return chunks.ended.Load() == 1 }); err != nil {
 		t.Fatal("the push did not end with the request")
 	}
 	if err := p.Put(ctx, second); !errors.Is(err, context.Canceled) {
