@@ -152,6 +152,11 @@ func (api *Api) newRouter() http.Handler {
 		fmt.Fprintln(w, "pong")
 	}))
 
+	// The envelope's own metrics, for Prometheus. Scrapes are neither logged
+	// nor counted, as bee doesn't log its /metrics, which stays bee's: it is
+	// forwarded like any route the envelope doesn't have.
+	mux.Handle("GET /envelope/metrics", noSniffHandler(newCORSHandler(api.corsAllowedOrigins, metrics.handler())))
+
 	proxy := newBeeProxy(api.beeURL, logger)
 
 	// handleAPI registers one of bee's API routes the envelope serves, at

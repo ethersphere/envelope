@@ -72,6 +72,60 @@ func TestRequestMetrics(t *testing.T) {
 	}
 }
 
+// TestMetricsRoute checks that GET /envelope/metrics serves the envelope's
+// metrics, without counting itself, and that /metrics and other methods stay
+// bee's.
+func TestMetricsRoute(t *testing.T) {
+	bee := httptest.NewServer(&fakeBee{})
+	defer bee.Close()
+	beeURL, err := url.Parse(bee.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := newMetrics()
+	router := (&Api{beeURL: beeURL, metrics: m}).newRouter()
+	do := func(method, path string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), method, path, nil))
+		return rec
+	}
+
+	do(http.MethodGet, "/envelope/ping")
+	c := measuredChunks{Chunks: &fakeChunks{}, metrics: m, transport: transportInProcess}
+	_, _ = c.Get(t.Context(), swarm.ZeroAddress)
+	do(http.MethodGet, "/envelope/metrics")
+
+	rec := do(http.MethodGet, "/envelope/metrics")
+	if rec.Code != http.StatusOK || !strings.HasPrefix(rec.Header().Get("Content-Type"), "text/plain") {
+		t.Fatalf("got %d %q, want 200 text/plain", rec.Code, rec.Header().Get("Content-Type"))
+	}
+	body := rec.Body.String()
+	for _, want := range []string{
+		`envelope_request_duration_seconds_count{code="200",method="get",route="/envelope/ping"} 1`,
+		`envelope_node_call_duration_seconds_count{op="get",result="internal",transport="in_process"} 1`,
+		`envelope_node_calls_in_flight{op="get",transport="in_process"} 0`,
+	} {
+		if !strings.Contains(body, want+"\n") {
+			t.Errorf("metrics lack %s", want)
+		}
+	}
+	if strings.Contains(body, "/envelope/metrics") {
+		t.Error("the metrics route counts itself")
+	}
+	if t.Failed() {
+		t.Log(body)
+	}
+
+	for _, req := range []struct{ method, path string }{
+		{http.MethodGet, "/metrics"},
+		{http.MethodPost, "/envelope/metrics"},
+	} {
+		if do(req.method, req.path).Header().Get("X-From-Bee") != "yes" {
+			t.Errorf("%s %s: answered by the envelope, want bee", req.method, req.path)
+		}
+	}
+}
+
 // TestNodeCallMetrics checks that calls to the node are counted by
 // operation, transport and result, and as in flight while they run.
 func TestNodeCallMetrics(t *testing.T) {

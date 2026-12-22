@@ -29,13 +29,15 @@ const transportInProcess = "in_process"
 // metrics are the envelope's own metrics. The Server keeps one set for its
 // whole life, so the counts carry over when the node's router takes over.
 type metrics struct {
+	registry         *prometheus.Registry
 	requestDuration  *prometheus.HistogramVec
 	nodeCallDuration *prometheus.HistogramVec
 	nodeCallsRunning *prometheus.GaugeVec
 }
 
 func newMetrics() *metrics {
-	return &metrics{
+	m := &metrics{
+		registry: prometheus.NewRegistry(),
 		requestDuration: prometheus.NewHistogramVec(
 			prometheus.HistogramOpts{
 				Namespace: metricsNamespace,
@@ -66,6 +68,13 @@ func newMetrics() *metrics {
 			[]string{"op", "transport"},
 		),
 	}
+	m.registry.MustRegister(m.requestDuration, m.nodeCallDuration, m.nodeCallsRunning)
+	return m
+}
+
+// handler serves the metrics in the Prometheus format.
+func (m *metrics) handler() http.Handler {
+	return promhttp.HandlerFor(m.registry, promhttp.HandlerOpts{})
 }
 
 // instrument records the duration, method and status code of the requests h
