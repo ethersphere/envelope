@@ -303,7 +303,7 @@ func TestStewardshipPutErrors(t *testing.T) {
 		{name: "batch lookup", batch: testBatch{id: usableBatch().id, depth: 20, bucketDepth: 16, existsErr: errors.New("boom")}, wantStatus: http.StatusBadRequest, wantMsg: http.StatusText(http.StatusBadRequest)},
 		{name: "content not found", batch: usableBatch(), chunks: map[string][]byte{}, wantStatus: http.StatusInternalServerError, wantMsg: "re-upload failed"},
 		{name: "no peers", batch: usableBatch(), pushErr: topology.ErrNotFound, wantStatus: http.StatusInternalServerError, wantMsg: "re-upload failed"},
-		{name: "batch overissued", batch: testBatch{id: usableBatch().id, depth: 2, bucketDepth: 1, immutable: true, onChain: true}, wantStatus: http.StatusInternalServerError, wantMsg: "re-upload failed"},
+		{name: "batch overissued", batch: testBatch{id: usableBatch().id, depth: 2, bucketDepth: 1, immutable: true, onChain: true}, wantStatus: http.StatusPaymentRequired, wantMsg: "batch is overissued"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -329,7 +329,9 @@ func TestStewardshipPutErrors(t *testing.T) {
 			if bee.method != "" {
 				t.Fatalf("bee got %s %s, want it served in-process", bee.method, bee.path)
 			}
-			if tc.wantStatus < http.StatusInternalServerError && len(chunks.uploads) != 0 {
+			// A full bucket is found while stamping, after the chunks
+			// stamped before it were pushed.
+			if tc.wantStatus < http.StatusInternalServerError && tc.wantStatus != http.StatusPaymentRequired && len(chunks.uploads) != 0 {
 				t.Fatalf("pushed %d chunks before the batch was checked", len(chunks.uploads))
 			}
 		})

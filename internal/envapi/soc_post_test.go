@@ -244,7 +244,7 @@ func TestSOCPostErrors(t *testing.T) {
 		{"unknown batch", usableBatch(), "", hex.EncodeToString(bytes.Repeat([]byte{0xcc}, 32)), nil, false, http.StatusNotFound, "batch with id not found"},
 		{"batch too new", tooNew, "", "", nil, false, http.StatusUnprocessableEntity, "batch not usable yet or does not exist"},
 		{"batch lookup fails", lookupFails, "", "", nil, false, http.StatusBadRequest, "Bad Request"},
-		{"bucket full", full, "", "", nil, true, http.StatusBadRequest, "chunk write error"},
+		{"bucket full", full, "", "", nil, true, http.StatusPaymentRequired, "batch is overissued"},
 		{"caller's stamp, unknown batch", usableBatch(), callerStamp, "", invalid(fmt.Errorf("get batch: %w", storage.ErrNotFound)), false, http.StatusBadRequest, "invalid batch id"},
 		{"caller's stamp, batch not usable", usableBatch(), callerStamp, "", invalid(fmt.Errorf("batch expired: %w", postage.ErrNotUsable)), false, http.StatusUnprocessableEntity, "batch not usable yet or does not exist"},
 		{"caller's stamp, wrong signer", usableBatch(), callerStamp, "", invalid(postage.ErrOwnerMismatch), false, http.StatusBadRequest, "chunk write error"},

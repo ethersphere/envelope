@@ -22,6 +22,7 @@ import (
 	"github.com/ethersphere/bee/v2/pkg/accesscontrol"
 	"github.com/ethersphere/bee/v2/pkg/crypto"
 	"github.com/ethersphere/bee/v2/pkg/node"
+	"github.com/ethersphere/bee/v2/pkg/postage"
 	"github.com/ethersphere/bee/v2/pkg/storage"
 	"github.com/ethersphere/bee/v2/pkg/swarm"
 	"github.com/ethersphere/envelope/pkg/file/loadsave"
@@ -485,5 +486,25 @@ func TestBzzACT(t *testing.T) {
 	}
 	if bee.method != "" {
 		t.Errorf("bee got %s %s, want everything in-process", bee.method, bee.path)
+	}
+}
+
+// TestACTWriteErrorsBucketFull checks that an ACT upload and a grantee list
+// create or update that hit a full bucket answer 402, as bee does.
+func TestACTWriteErrorsBucketFull(t *testing.T) {
+	t.Parallel()
+
+	err := fmt.Errorf("store history: %w", postage.ErrBucketFull)
+	for _, tc := range []struct {
+		name   string
+		mapErr func(error) (int, string)
+	}{
+		{"act upload", actUploadError},
+		{"grantee create", func(err error) (int, string) { return granteeUpdateError(err, false) }},
+		{"grantee update", func(err error) (int, string) { return granteeUpdateError(err, true) }},
+	} {
+		if status, msg := tc.mapErr(err); status != http.StatusPaymentRequired || msg != msgBatchOverissued {
+			t.Errorf("%s: got %d %q, want 402 %q", tc.name, status, msg, msgBatchOverissued)
+		}
 	}
 }

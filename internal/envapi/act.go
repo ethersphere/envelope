@@ -13,6 +13,7 @@ import (
 	"strconv"
 
 	"github.com/ethersphere/bee/v2/pkg/accesscontrol"
+	"github.com/ethersphere/bee/v2/pkg/postage"
 	"github.com/ethersphere/bee/v2/pkg/storage"
 	"github.com/ethersphere/bee/v2/pkg/swarm"
 	"github.com/ethersphere/bee/v2/pkg/topology"
@@ -152,6 +153,8 @@ func actUploadError(err error) (int, string) {
 		return http.StatusBadRequest, msgActInvalidKey
 	case errors.Is(err, accesscontrol.ErrUnexpectedType):
 		return http.StatusBadRequest, msgActHistoryType
+	case errors.Is(err, postage.ErrBucketFull):
+		return http.StatusPaymentRequired, msgBatchOverissued
 	default:
 		return http.StatusInternalServerError, msgActUpload
 	}

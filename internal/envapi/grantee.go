@@ -17,6 +17,7 @@ import (
 
 	"github.com/ethersphere/bee/v2/pkg/accesscontrol"
 	"github.com/ethersphere/bee/v2/pkg/crypto"
+	"github.com/ethersphere/bee/v2/pkg/postage"
 	"github.com/ethersphere/bee/v2/pkg/storage"
 	"github.com/ethersphere/bee/v2/pkg/swarm"
 	"github.com/ethersphere/envelope/pkg/file"
@@ -376,6 +377,8 @@ func granteeUpdateError(err error, patch bool) (int, string) {
 			return http.StatusNotFound, msgActNotFound
 		case errors.Is(err, accesscontrol.ErrUnexpectedType):
 			return http.StatusBadRequest, msgActHistoryType
+		case errors.Is(err, postage.ErrBucketFull):
+			return http.StatusPaymentRequired, msgBatchOverissued
 		default:
 			return http.StatusInternalServerError, msgGranteeList
 		}
@@ -397,6 +400,8 @@ func granteeUpdateError(err error, patch bool) (int, string) {
 		return http.StatusBadRequest, "invalid history entry"
 	case errors.Is(err, accesscontrol.ErrUnexpectedType):
 		return http.StatusBadRequest, msgActHistoryType
+	case errors.Is(err, postage.ErrBucketFull):
+		return http.StatusPaymentRequired, msgBatchOverissued
 	default:
 		return http.StatusInternalServerError, msgGranteeList
 	}
