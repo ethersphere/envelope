@@ -672,7 +672,10 @@ func TestBytesPostFailedPushAnswersWhileSlotsHeld(t *testing.T) {
 		if err := json.Unmarshal(got.body, &msg); err != nil || got.status != http.StatusInternalServerError || msg.Message != "done split failed" {
 			t.Fatalf("got %d %s, want 500 %q", got.status, got.body, "done split failed")
 		}
-	case <-time.After(5 * time.Second):
+	// The upload still stamps and hands off the chunks it has left, which
+	// takes over a second here and several on a busy CI runner with the
+	// race detector. Without the fix it never answers before the test ends.
+	case <-time.After(30 * time.Second):
 		t.Fatalf("no answer after the push failed: the upload waits for slots the other upload holds (%d held)", chunks.held.Load())
 	}
 }
