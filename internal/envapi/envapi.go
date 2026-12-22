@@ -57,8 +57,10 @@ const (
 
 type Api struct {
 	logger log.Logger
-	beeURL *url.URL    // base URL of the bee API that proxied routes forward to
-	chunks node.Chunks // in-process access to the node's netstore; nil when no node
+	// metrics are the envelope's own metrics; nil records them nowhere.
+	metrics *metrics
+	beeURL  *url.URL    // base URL of the bee API that proxied routes forward to
+	chunks  node.Chunks // in-process access to the node's netstore; nil when no node
 	// rpc is the node's RPC service without the wait for peers, for PSS
 	// sends, which bee fails at once without peers; nil when no node.
 	rpc node.Chunks
@@ -129,6 +131,8 @@ type Server struct {
 	addr   string
 	logger log.Logger
 	beeURL *url.URL
+	// metrics is shared by the routers; set by the first newAPI.
+	metrics *metrics
 	// stopped is set by Stop: a router built after it is not used.
 	stopped bool
 
@@ -316,8 +320,12 @@ func (s *Server) listen(ctx context.Context, cfg *viper.Viper) (string, error) {
 func (s *Server) newAPI(cfg *viper.Viper) *Api {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.metrics == nil {
+		s.metrics = newMetrics()
+	}
 	return &Api{
 		logger:             s.logger,
+		metrics:            s.metrics,
 		beeURL:             s.beeURL,
 		corsAllowedOrigins: cfg.GetStringSlice(optionCORSAllowedOrigins),
 		gate:               &stampGate{},
