@@ -341,8 +341,11 @@ func (s *Server) serveNode(b *node.Bee, cfg *viper.Viper) error {
 	if delay == 0 {
 		delay = noPeerRetryDelay
 	}
-	api.chunks = waitForPeers{Chunks: b.Chunks, delay: delay}
-	api.rpc = b.Chunks
+	// Measured under the wait for peers, so the wait is not counted as time
+	// in the node.
+	chunks := measuredChunks{Chunks: b.Chunks, metrics: api.metrics, transport: transportInProcess}
+	api.chunks = waitForPeers{Chunks: chunks, delay: delay}
+	api.rpc = chunks
 	api.overlay = b.Overlay
 	api.stabilized = b.Stabilized
 	api.stamping = b.Stamping

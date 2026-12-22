@@ -5,6 +5,8 @@
 package envapi
 
 import (
+	"context"
+	"errors"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -13,7 +15,12 @@ import (
 	"testing"
 
 	"github.com/ethersphere/bee/v2/pkg/cac"
+	"github.com/ethersphere/bee/v2/pkg/node"
+	"github.com/ethersphere/bee/v2/pkg/storage"
+	"github.com/ethersphere/bee/v2/pkg/swarm"
+	"github.com/ethersphere/bee/v2/pkg/topology"
 	"github.com/prometheus/client_golang/prometheus"
+	dto "github.com/prometheus/client_model/go"
 )
 
 // TestRequestMetrics checks that a request the envelope serves is counted
@@ -63,6 +70,73 @@ func TestRequestMetrics(t *testing.T) {
 	if got := histogramCounts(t, m.requestDuration); !maps.Equal(got, want) {
 		t.Fatalf("counted requests = %v, want %v", got, want)
 	}
+}
+
+// TestNodeCallMetrics checks that calls to the node are counted by
+// operation, transport and result, and as in flight while they run.
+func TestNodeCallMetrics(t *testing.T) {
+	m := newMetrics()
+	inner := &stubChunks{}
+	c := measuredChunks{Chunks: inner, metrics: m, transport: transportInProcess}
+
+	for _, err := range []error{
+		nil,
+		&node.ChunkError{Code: node.ChunkErrorNotFound, Err: storage.ErrNotFound},
+		&node.ChunkError{Code: node.ChunkErrorUnavailable, Err: topology.ErrNotFound},
+		&node.ChunkError{Code: node.ChunkErrorInvalid, Err: node.ErrChunkInvalidAddress},
+		&node.ChunkError{Code: node.ChunkErrorInternal, Err: context.DeadlineExceeded},
+		&node.ChunkError{Code: node.ChunkErrorInternal, Err: context.Canceled},
+		errors.New("not a chunk error"),
+	} {
+		inner.call = func(op string) error {
+			if got := gaugeValue(t, m.nodeCallsRunning.WithLabelValues(op, transportInProcess)); got != 1 {
+				t.Errorf("%s in flight during the call = %v, want 1", op, got)
+			}
+			return err
+		}
+		if _, got := c.Get(t.Context(), swarm.ZeroAddress); !errors.Is(got, err) {
+			t.Fatalf("get error = %v, want %v", got, err)
+		}
+		if _, got := c.Put(t.Context(), swarm.ZeroAddress, nil, nil); !errors.Is(got, err) {
+			t.Fatalf("put error = %v, want %v", got, err)
+		}
+	}
+
+	want := make(map[string]uint64)
+	for _, op := range []string{"get", "put"} {
+		if got := gaugeValue(t, m.nodeCallsRunning.WithLabelValues(op, transportInProcess)); got != 0 {
+			t.Errorf("%s in flight after the calls = %v, want 0", op, got)
+		}
+		for result, n := range map[string]uint64{"ok": 1, "not_found": 1, "unavailable": 1, "invalid": 1, "internal": 2, "canceled": 1} {
+			want["op="+op+" result="+result+" transport=in_process"] = n
+		}
+	}
+	if got := histogramCounts(t, m.nodeCallDuration); !maps.Equal(got, want) {
+		t.Fatalf("counted calls = %v, want %v", got, want)
+	}
+}
+
+// gaugeValue returns the value of g.
+func gaugeValue(t *testing.T, g prometheus.Gauge) float64 {
+	t.Helper()
+	var m dto.Metric
+	if err := g.Write(&m); err != nil {
+		t.Fatal(err)
+	}
+	return m.GetGauge().GetValue()
+}
+
+// stubChunks is a node's chunk service whose calls give call's error.
+type stubChunks struct {
+	call func(op string) error
+}
+
+func (s *stubChunks) Get(context.Context, swarm.Address) (swarm.Chunk, error) {
+	return nil, s.call("get")
+}
+
+func (s *stubChunks) Put(context.Context, swarm.Address, []byte, []byte) (*node.UploadReceipt, error) {
+	return nil, s.call("put")
 }
 
 // histogramCounts returns the number of observations of each of c's
