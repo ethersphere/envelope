@@ -32,11 +32,16 @@ import (
 // fake bee.
 func granteeEnv(t *testing.T, st *stampingEnv, chunks node.Chunks, access *node.AccessControl, uploads *storer.DB) (string, *fakeBee) {
 	t.Helper()
+	return granteeEnvResolver(t, st, chunks, access, uploads, nil)
+}
+
+func granteeEnvResolver(t *testing.T, st *stampingEnv, chunks node.Chunks, access *node.AccessControl, uploads *storer.DB, res nameResolver) (string, *fakeBee) {
+	t.Helper()
 	bee := &fakeBee{}
 	beeSrv := httptest.NewServer(bee)
 	t.Cleanup(beeSrv.Close)
 	beeURL, _ := url.Parse(beeSrv.URL)
-	api := &Api{beeURL: beeURL, stamping: st.stamping, chunks: chunks, access: access}
+	api := &Api{beeURL: beeURL, stamping: st.stamping, chunks: chunks, access: access, resolver: res}
 	if uploads != nil {
 		api.uploads = uploads
 	}
@@ -294,11 +299,11 @@ func TestGranteeRouting(t *testing.T) {
 		{name: "create with a bad level", method: http.MethodPost, path: "/grantee", header: direct("Swarm-Redundancy-Level", "5")},
 		{name: "deferred create without an upload store", method: http.MethodPost, path: "/grantee", header: map[string]string{"Swarm-Postage-Batch-Id": batch}, noStore: true},
 		{name: "update without a history", method: http.MethodPatch, path: "/grantee/" + ref, header: direct()},
-		{name: "update of a name", method: http.MethodPatch, path: "/grantee/swarm.eth", header: direct("Swarm-Act-History-Address", ref)},
+		{name: "update of a name without a resolver", method: http.MethodPatch, path: "/grantee/swarm.eth", header: direct("Swarm-Act-History-Address", ref)},
 		{name: "list without access control", method: http.MethodGet, path: "/grantee/" + ref, noAccess: true},
 		{name: "list with the cache off", method: http.MethodGet, path: "/grantee/" + ref, header: map[string]string{"Swarm-Cache": "false"}},
 		{name: "list with a bad level", method: http.MethodGet, path: "/grantee/" + ref, header: map[string]string{"Swarm-Redundancy-Level": "x"}},
-		{name: "list of a name", method: http.MethodGet, path: "/grantee/swarm.eth"},
+		{name: "list of a name without a resolver", method: http.MethodGet, path: "/grantee/swarm.eth"},
 		{name: "other method", method: http.MethodDelete, path: "/grantee/" + ref},
 		// The mux sends HEAD to the GET pattern; with a body and a batch it
 		// must not be taken for a create.
@@ -324,5 +329,52 @@ func TestGranteeRouting(t *testing.T) {
 				t.Errorf("status %d, bee got %q %q, want %s %s", status, bee.method, bee.path, tc.method, tc.path)
 			}
 		})
+	}
+}
+
+// TestGranteeNames checks that GET and PATCH /grantee/{address} with an ENS
+// name are served in-process at the list the name resolves to, as bee
+// resolves it. A PATCH bee would refuse for its headers costs no lookup.
+func TestGranteeNames(t *testing.T) {
+	e := newStampingEnv(t, usableBatch())
+	chunks := newMemChunks()
+	access, _ := newAccess(t)
+	_, hexes := newKeys(t, 3)
+	write := directUpload(e.batch.id)
+
+	envCreate, bee := granteeEnv(t, e, chunks, access, nil)
+	created := granteeWriteOK(t, http.MethodPost, envCreate+"/grantee", write, map[string]any{"grantees": hexes[:2]}, http.StatusCreated)
+	if bee.method != "" {
+		t.Fatalf("create went to bee: %s %s", bee.method, bee.path)
+	}
+
+	res := &fakeResolver{names: map[string]swarm.Address{"list.eth": created.Reference}}
+	env, bee := granteeEnvResolver(t, e, chunks, access, nil, res)
+	status, _, body := granteeDo(t, http.MethodGet, env+"/grantee/list.eth", nil, nil)
+	var got []string
+	if status != http.StatusOK || json.Unmarshal(body, &got) != nil || !slices.Equal(got, hexes[:2]) {
+		t.Fatalf("GET /grantee/list.eth: %d %s, want the list", status, body)
+	}
+	if bee.method != "" {
+		t.Fatalf("GET by name went to bee: %s %s", bee.method, bee.path)
+	}
+
+	patch := directUpload(e.batch.id, "Swarm-Act-History-Address", created.HistoryReference.String())
+	updated := granteeWriteOK(t, http.MethodPatch, env+"/grantee/list.eth", patch,
+		map[string]any{"add": hexes[2:], "revoke": hexes[:1]}, http.StatusOK)
+	if bee.method != "" {
+		t.Fatalf("PATCH by name went to bee: %s %s", bee.method, bee.path)
+	}
+	if got, want := granteeList(t, env, updated.Reference), []string{hexes[1], hexes[2]}; !slices.Equal(got, want) {
+		t.Fatalf("grantees after PATCH by name %q, want %q", got, want)
+	}
+
+	lookups := res.lookups()
+	status, _, _ = granteeDo(t, http.MethodPatch, env+"/grantee/list.eth", write, []byte(`{}`))
+	if bee.method != http.MethodPatch || bee.path != "/grantee/list.eth" {
+		t.Fatalf("PATCH without a history: status %d, bee got %q %q, want bee", status, bee.method, bee.path)
+	}
+	if res.lookups() != lookups {
+		t.Fatalf("%d lookups after a PATCH bee would refuse, want %d", res.lookups(), lookups)
 	}
 }

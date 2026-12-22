@@ -37,8 +37,8 @@ func TestChunkGetFallsBackToBee(t *testing.T) {
 	}{
 		{"invalid hex", http.MethodGet, "zz", ""},
 		{"zero address", http.MethodGet, zero, ""},
-		{"cid", http.MethodGet, cid, ""},
-		{"ens name", http.MethodGet, "swarm.eth", ""},
+		{"cid without a resolver", http.MethodGet, cid, ""},
+		{"ens name without a resolver", http.MethodGet, "swarm.eth", ""},
 		{"head", http.MethodHead, valid, ""},
 		{"stream", http.MethodGet, "stream", ""},
 		{"act", http.MethodGet, valid, "Swarm-Act"},

@@ -76,6 +76,12 @@ func TestOperatorErrorLogs(t *testing.T) {
 			want:   "get or create tag failed",
 		},
 		{
+			name:   "feed get no updates",
+			method: http.MethodGet,
+			path:   func(*stampingEnv) string { return "/feeds/" + beeFeedOwner + "/" + beeFeedTopic },
+			want:   "no update found",
+		},
+		{
 			name:   "soc get missing",
 			method: http.MethodGet,
 			path:   func(*stampingEnv) string { return "/soc/" + logSOC.owner + "/" + logSOC.id },

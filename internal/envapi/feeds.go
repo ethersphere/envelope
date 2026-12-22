@@ -5,16 +5,24 @@
 package envapi
 
 import (
+	"bytes"
 	"encoding/hex"
 	"errors"
+	"io"
 	"net/http"
 	"strconv"
+	"time"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethersphere/bee/v2/pkg/encryption"
 	"github.com/ethersphere/bee/v2/pkg/postage"
+	"github.com/ethersphere/bee/v2/pkg/soc"
+	"github.com/ethersphere/bee/v2/pkg/storage"
 	"github.com/ethersphere/bee/v2/pkg/swarm"
+	"github.com/ethersphere/bee/v2/pkg/topology"
 	"github.com/ethersphere/envelope/pkg/feeds"
+	"github.com/ethersphere/envelope/pkg/feeds/factory"
+	"github.com/ethersphere/envelope/pkg/feeds/sequence"
 	"github.com/ethersphere/envelope/pkg/file/redundancy"
 	"github.com/ethersphere/envelope/pkg/jsonhttp"
 )
@@ -217,4 +225,198 @@ func (api *Api) feedPostHandler(w http.ResponseWriter, r *http.Request, req feed
 	jsonhttp.Created(w, struct {
 		Reference swarm.Address `json:"reference"`
 	}{Reference: encrypted})
+}
+
+// feedGet is a GET /feeds/{owner}/{topic} request the envelope serves itself.
+type feedGet struct {
+	owner    common.Address
+	topic    []byte
+	after    uint64
+	index    *uint64
+	onlyRoot bool
+	download download
+}
+
+// inProcessFeedGet reports whether a GET /feeds/{owner}/{topic} request is
+// one the envelope serves itself, and returns it: a GET (HEAD goes to bee,
+// which answers 405), a node to read from, an owner that is 20 bytes of hex
+// and not zero, a topic that is hex and not empty, after and index that
+// parse as uint64 when present, Swarm-Only-Root-Chunk that parses as a bool,
+// and, unless only the root is asked for, download headers bee's
+// downloadHandler would accept with the cache left on. Query at is ignored,
+// as bee ignores it. Bee gets everything else, so it gives its own answer.
+func (api *Api) inProcessFeedGet(r *http.Request) (feedGet, bool) {
+	if api.chunks == nil || r.Method != http.MethodGet {
+		return feedGet{}, false
+	}
+	ownerHex := r.PathValue("owner")
+	if !common.IsHexAddress(ownerHex) {
+		return feedGet{}, false
+	}
+	owner := common.HexToAddress(ownerHex)
+	if owner == (common.Address{}) {
+		return feedGet{}, false
+	}
+	topic, err := hex.DecodeString(r.PathValue("topic"))
+	if err != nil || len(topic) == 0 {
+		return feedGet{}, false
+	}
+
+	req := feedGet{owner: owner, topic: topic, download: download{rLevel: redundancy.DefaultDownloadLevel}}
+	after, present, ok := queryUint(r, "after")
+	if !ok {
+		return feedGet{}, false
+	}
+	if present {
+		req.after = after
+	}
+	index, present, ok := queryUint(r, "index")
+	if !ok {
+		return feedGet{}, false
+	}
+	if present {
+		req.index = &index
+	}
+
+	onlyRoot, _, ok := headerBool(r, SwarmOnlyRootChunk)
+	if !ok {
+		return feedGet{}, false
+	}
+	req.onlyRoot = onlyRoot
+	if !onlyRoot && !parseDownloadHeaders(r, &req.download) {
+		return feedGet{}, false
+	}
+	return req, true
+}
+
+// queryUint reads query name as bee's mapStructure reads a uint64: absent is
+// fine, present must parse. The first value is used, as bee takes it.
+func queryUint(r *http.Request, name string) (uint64, bool, bool) {
+	vals, present := r.URL.Query()[name]
+	if !present {
+		return 0, false, true
+	}
+	if len(vals) == 0 {
+		return 0, true, false
+	}
+	n, err := strconv.ParseUint(vals[0], 10, 64)
+	return n, true, err == nil
+}
+
+// feedGetHandler mirrors bee's GET /feeds/{owner}/{topic}: it looks up the
+// owner's sequence feed of the topic through the node's Get, resolves the
+// update to its wrapped chunk, and answers with the wrapped payload (joined
+// when it is a tree) or, with Swarm-Only-Root-Chunk, the wrapped chunk
+// itself. A specific index is read directly; otherwise the latest update
+// from after is found. Bee's statuses, messages and headers are kept.
+func (api *Api) feedGetHandler(w http.ResponseWriter, r *http.Request, req feedGet) {
+	logger := api.log()
+	getter := rpcChunkGetter{rpc: api.chunks}
+	f := feeds.New(req.topic, req.owner)
+
+	var (
+		ch        swarm.Chunk
+		cur, next feeds.Index
+		err       error
+	)
+	if req.index != nil {
+		cur = sequence.NewIndex(*req.index)
+		ch, err = feeds.NewGetter(getter, f).Get(r.Context(), cur)
+		if err != nil {
+			switch {
+			case errors.Is(err, storage.ErrNotFound):
+				logger.Debug("feed update not found", "index", *req.index)
+				jsonhttp.NotFound(w, "no update found")
+			case errors.Is(err, topology.ErrNotFound):
+				logger.Debug("no peers available to retrieve feed update", "index", *req.index)
+				jsonhttp.ServiceUnavailable(w, "feed update could not be retrieved because no usable peer was available")
+			default:
+				logger.Debug("get feed update failed", "index", *req.index, "error", err)
+				logger.Error(nil, "get feed update failed")
+				jsonhttp.InternalServerError(w, "get feed update failed")
+			}
+			return
+		}
+	} else {
+		lookup, err := factory.New(getter).NewLookup(feeds.Sequence, f)
+		if err != nil {
+			logger.Debug("new lookup failed", "owner", req.owner, "error", err)
+			logger.Error(nil, "new lookup failed")
+			switch {
+			case errors.Is(err, feeds.ErrFeedTypeNotFound):
+				jsonhttp.NotFound(w, "feed type not found")
+			default:
+				jsonhttp.InternalServerError(w, "new lookup failed")
+			}
+			return
+		}
+		ch, cur, next, err = lookup.At(r.Context(), time.Now().Unix(), req.after)
+		if err != nil {
+			logger.Debug("lookup at failed", "after", req.after, "error", err)
+			logger.Error(nil, "lookup at failed")
+			jsonhttp.NotFound(w, "lookup at failed")
+			return
+		}
+		if ch == nil {
+			logger.Debug("no update found")
+			logger.Error(nil, "no update found")
+			jsonhttp.NotFound(w, "no update found")
+			return
+		}
+	}
+
+	wc, feedVer, err := resolveFeed(r.Context(), getter, ch)
+	if err != nil {
+		logger.Error(nil, "wrapped chunk cannot be retrieved")
+		jsonhttp.NotFound(w, "wrapped chunk cannot be retrieved")
+		return
+	}
+
+	curBytes, err := cur.MarshalBinary()
+	if err != nil {
+		logger.Debug("marshal current index failed", "error", err)
+		logger.Error(nil, "marshal current index failed")
+		jsonhttp.InternalServerError(w, "marshal current index failed")
+		return
+	}
+
+	socCh, err := soc.FromChunk(ch)
+	if err != nil {
+		logger.Error(nil, "wrapped chunk cannot be retrieved")
+		jsonhttp.NotFound(w, "wrapped chunk cannot be retrieved")
+		return
+	}
+	sig := socCh.Signature()
+
+	additionalHeaders := http.Header{
+		ContentTypeHeader:              {"application/octet-stream"},
+		SwarmFeedIndexHeader:           {hex.EncodeToString(curBytes)},
+		SwarmSocSignatureHeader:        {hex.EncodeToString(sig)},
+		SwarmFeedResolvedVersionHeader: {feedVer},
+		AccessControlExposeHeaders:     {SwarmFeedIndexHeader, SwarmFeedIndexNextHeader, SwarmSocSignatureHeader},
+	}
+
+	if next != nil {
+		nextBytes, err := next.MarshalBinary()
+		if err != nil {
+			logger.Debug("marshal next index failed", "error", err)
+			logger.Error(nil, "marshal next index failed")
+			jsonhttp.InternalServerError(w, "marshal next index failed")
+			return
+		}
+		additionalHeaders.Set(SwarmFeedIndexNextHeader, hex.EncodeToString(nextBytes))
+	}
+
+	if req.onlyRoot {
+		w.Header().Set(ContentLengthHeader, strconv.Itoa(len(wc.Data())))
+		for name, values := range additionalHeaders {
+			for _, value := range values {
+				w.Header().Add(name, value)
+			}
+		}
+		_, _ = io.Copy(w, bytes.NewReader(wc.Data()))
+		return
+	}
+
+	api.serveJoined(w, r, req.download, wc.Address(), additionalHeaders, true, wc)
 }

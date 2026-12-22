@@ -61,6 +61,7 @@ func TestV1RoutesInProcess(t *testing.T) {
 	}{
 		{"chunk get", http.MethodGet, "/v1/chunks/" + ch.Address().String(), nil, "", http.StatusOK},
 		{"soc get", http.MethodGet, "/v1/soc/" + s.owner + "/" + s.id, nil, "", http.StatusOK},
+		{"feed get", http.MethodGet, "/v1/feeds/" + beeFeedOwner + "/" + beeFeedTopic, nil, "", http.StatusNotFound},
 		{"chunk upload", http.MethodPost, "/v1/chunks", batch, string(ch.Data()), http.StatusCreated},
 		{"stamp signing", http.MethodPost, "/v1/envelope/" + strings.Repeat("ab", 32), batch, "", http.StatusCreated},
 		{"stamps", http.MethodGet, "/v1/stamps", nil, "", http.StatusOK},

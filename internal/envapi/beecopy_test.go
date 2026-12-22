@@ -359,8 +359,7 @@ func funcAnswers(fset *token.FileSet, fn *ast.FuncDecl, consts map[string]string
 // envelopeOwnAnswers are the answers of the envelope's own: no bee route
 // answers them, and each says why.
 var envelopeOwnAnswers = map[string]string{
-	`400 "invalid chunk address"`: "not reached: the router sends a malformed address to bee, which answers it",
-	`400 "stamp is invalid"`:      "D7 in docs/differences.md: bee accepts the stamp, the network refuses the chunk",
+	`400 "stamp is invalid"`: "D7 in docs/differences.md: bee accepts the stamp, the network refuses the chunk",
 }
 
 // TestAnswersAreBees checks that every status and message the envelope's
@@ -616,6 +615,7 @@ var beeFuncs = []struct {
 	{"pkg/api/chunk.go", "chunkUploadHandler", "chunkPostHandler (router.go), storeChunk (chunk_stored.go)", "762b05b193cea5ce"},
 	{"pkg/api/chunk.go", "chunkGetHandler", "chunkGetHandler (router.go)", "d6434f12e6e3bedd"},
 	{"pkg/api/feed.go", "feedPostHandler", "feedPostHandler (feeds.go)", "3690262bf52340ee"},
+	{"pkg/api/feed.go", "feedGetHandler", "feedGetHandler (feeds.go)", "6597dbfcfc7f0021"},
 	{"pkg/api/soc.go", "socUploadHandler", "socPostHandler (soc.go)", "c6d9d5f36a4c7b1d"},
 	{"pkg/api/soc.go", "socGetHandler", "socGetHandler (soc.go)", "1b0c0c3f379ffb60"},
 	{"pkg/api/pss.go", "pssPostHandler", "pssSendHandler (pss.go)", "84dd9533b7a011d6"},

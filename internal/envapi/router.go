@@ -157,11 +157,12 @@ func (api *Api) newRouter() http.Handler {
 		mux.Handle(method+" /"+beeAPIVersion+path, h)
 	}
 
-	// Chunk read: GET /chunks/{address} for a plain hex address is served
-	// in-process from the node's netstore. Everything else on this pattern
-	// goes to bee, which already handles it: HEAD (bee's local-only existence
-	// check), CIDs and ENS names, invalid addresses, and
-	// requests that use ACT or Swarm-Cache.
+	// Chunk read: GET /chunks/{address} for a hex address, or an ENS name
+	// or a CID that resolves to one (resolve.go), is served in-process from
+	// the node's netstore. Everything else on this pattern goes to bee,
+	// which already handles it: HEAD (bee's local-only existence check),
+	// names that don't resolve, invalid addresses, and requests that use
+	// ACT or Swarm-Cache.
 	// Chunk stream: a GET /chunks/stream websocket upgrade is served
 	// in-process (chunk_stream.go): downloads from the node's netstore,
 	// uploads stamped with the node's stamping state or the client's stamp
@@ -179,13 +180,15 @@ func (api *Api) newRouter() http.Handler {
 		}).ServeHTTP(w, r)
 	}))
 
-	chunkGet := own(api.chunkGetHandler)
 	handleAPI("GET /chunks/{address}", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if api.chunks == nil || !servedInProcess(r) {
+		address, ok := api.inProcessChunkGet(r)
+		if !ok {
 			proxy.ServeHTTP(w, r)
 			return
 		}
-		chunkGet.ServeHTTP(w, r)
+		own(func(w http.ResponseWriter, r *http.Request) {
+			api.chunkGetHandler(w, r, address)
+		}).ServeHTTP(w, r)
 	}))
 
 	// Data read: GET and HEAD /bytes/{address} for a hex reference, or an
@@ -291,8 +294,7 @@ func (api *Api) newRouter() http.Handler {
 	// manifest package, stamps it with the node's stamping state and pushes
 	// or stores it as POST /bytes does; with ACT, the manifest and its
 	// reference are encrypted (feeds.go). Bee gets owners, topics and
-	// headers it would refuse, and bodies declared over its limit. GET
-	// (feed lookup) goes to bee.
+	// headers it would refuse, and bodies declared over its limit.
 	handleAPI("POST /feeds/{owner}/{topic}", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		req, ok := api.inProcessFeedPost(r)
 		if !ok {
@@ -302,6 +304,24 @@ func (api *Api) newRouter() http.Handler {
 		handlers.CompressHandler(own(func(w http.ResponseWriter, r *http.Request) {
 			api.feedPostHandler(w, r, req)
 		})).ServeHTTP(w, r)
+	}))
+
+	// Feed lookup: GET /feeds/{owner}/{topic} finds the owner's sequence
+	// feed of the topic through the node's Get, resolves the update and
+	// joins the wrapped payload as /bytes does, or returns the wrapped
+	// chunk with Swarm-Only-Root-Chunk (feeds.go). Bee gets HEAD (405),
+	// malformed path, query or headers, and Swarm-Cache: false. GET is not
+	// compressed, as bee leaves download GETs uncompressed so Content-Length
+	// stays.
+	handleAPI("GET /feeds/{owner}/{topic}", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		req, ok := api.inProcessFeedGet(r)
+		if !ok {
+			proxy.ServeHTTP(w, r)
+			return
+		}
+		own(func(w http.ResponseWriter, r *http.Request) {
+			api.feedGetHandler(w, r, req)
+		}).ServeHTTP(w, r)
 	}))
 
 	// SOC read: GET /soc/{owner}/{id} reads the SOC through the node's Get,
@@ -461,8 +481,10 @@ func (api *Api) newRouter() http.Handler {
 	// batch ID create and update the node's ACT grantee list with the node's
 	// access control, stamping the chunks with the node's stamping state and
 	// pushing or storing them as POST /bytes does; GET /grantee/{address}
-	// lists the grantees (grantee.go). Bee gets bodiless writes, headers it
-	// would refuse and Swarm-Cache: false.
+	// lists the grantees (grantee.go). The list reference is hex, or an ENS
+	// name or a CID that resolves to one, as bee resolves it. Bee gets
+	// bodiless writes, names that don't resolve, headers it would refuse
+	// and Swarm-Cache: false.
 	grantee := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet {
 			req, ok := api.inProcessGranteeGet(r)
@@ -594,36 +616,40 @@ var proxiedChunkHeaders = []string{
 	SwarmCacheHeader,
 }
 
-// servedInProcess reports whether a GET /chunks/{address} request is one the
-// envelope serves itself: a GET for a valid, non-zero hex address with none
-// of the headers in proxiedChunkHeaders.
-func servedInProcess(r *http.Request) bool {
-	if r.Method != http.MethodGet {
-		return false
-	}
-	address, err := swarm.ParseHexAddress(r.PathValue("address"))
-	if err != nil || !address.IsValidNonEmpty() {
-		return false
+// inProcessChunkGet reports whether a GET /chunks/{address} request is one
+// the envelope serves itself, and returns the chunk address: a GET with none
+// of the headers in proxiedChunkHeaders, for a valid non-zero 32-byte
+// address. The address is hex, or an ENS name or a CID, which is resolved
+// as bee resolves it (resolveName), once the headers are checked. Bee gets
+// everything else, so it gives its own answer.
+func (api *Api) inProcessChunkGet(r *http.Request) (swarm.Address, bool) {
+	if api.chunks == nil || r.Method != http.MethodGet {
+		return swarm.ZeroAddress, false
 	}
 	for _, h := range proxiedChunkHeaders {
 		if _, ok := r.Header[h]; ok {
-			return false
+			return swarm.ZeroAddress, false
 		}
 	}
-	return true
+	name := r.PathValue("address")
+	address, err := swarm.ParseHexAddress(name)
+	if err != nil {
+		var ok bool
+		if address, ok = api.resolveName(name); !ok {
+			return swarm.ZeroAddress, false
+		}
+	}
+	if !address.IsValidNonEmpty() {
+		return swarm.ZeroAddress, false
+	}
+	return address, true
 }
 
 // chunkGetHandler mirrors bee's GET /chunks/{address}, but fetches the chunk
 // directly from the embedded node's netstore (local lookup, then network
 // retrieval) instead of going over bee's HTTP API. The router only sends it
-// requests that pass servedInProcess, and only once the node is up.
-func (api *Api) chunkGetHandler(w http.ResponseWriter, r *http.Request) {
-	address, err := swarm.ParseHexAddress(r.PathValue("address"))
-	if err != nil {
-		jsonhttp.BadRequest(w, "invalid chunk address")
-		return
-	}
-
+// requests that pass inProcessChunkGet, and only once the node is up.
+func (api *Api) chunkGetHandler(w http.ResponseWriter, r *http.Request, address swarm.Address) {
 	chunk, err := api.chunks.Get(r.Context(), address)
 	if err != nil {
 		switch {

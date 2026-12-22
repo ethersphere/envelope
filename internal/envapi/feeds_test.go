@@ -238,7 +238,7 @@ func TestFeedPostErrors(t *testing.T) {
 // TestFeedPostRouting checks which POST /feeds requests the envelope serves
 // itself: those whose owner, topic and the headers bee reads parse as bee
 // parses them, Swarm-Tag and Swarm-Encrypt left unread, as bee leaves them.
-// Bee gets the rest, bodies declared over its limit and GET.
+// Bee gets the rest and bodies declared over its limit.
 func TestFeedPostRouting(t *testing.T) {
 	e := newStampingEnv(t, usableBatch())
 	access, _ := newAccess(t)
@@ -269,7 +269,6 @@ func TestFeedPostRouting(t *testing.T) {
 		{name: "act without access control", path: "/feeds/" + owner + "/" + topic, header: directUpload(e.batch.id, "Swarm-Act", "true"), noAccess: true},
 		{name: "history malformed", path: "/feeds/" + owner + "/" + topic, header: directUpload(e.batch.id, "Swarm-Act-History-Address", "zz")},
 		{name: "level too high", path: "/feeds/" + owner + "/" + topic, header: directUpload(e.batch.id, "Swarm-Redundancy-Level", "5")},
-		{name: "get", method: http.MethodGet, path: "/feeds/" + owner + "/" + topic},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

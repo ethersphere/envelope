@@ -55,10 +55,12 @@ type granteeWrite struct {
 // PATCH /grantee/{address} request is one the envelope serves itself, and
 // returns it: a node with access control, stamping state and the store the
 // write needs (the RPC service for a direct write, the upload store for a
-// deferred or pinned one), a body, a hex grantee list reference (PATCH), and
-// every header bee reads parsing as bee parses it, with a batch ID, and a
-// history address for PATCH. Bee gets everything else, so it gives its own
-// answer to it. Only headers and the path are read.
+// deferred or pinned one), a body, a grantee list reference (PATCH) as hex
+// or as an ENS name or a CID that resolves to one, and every header bee
+// reads parsing as bee parses it, with a batch ID, and a history address
+// for PATCH. A name is resolved once the rest of the request is checked.
+// Bee gets everything else, so it gives its own answer to it. Only headers
+// and the path are read.
 func (api *Api) inProcessGranteeWrite(r *http.Request) (granteeWrite, bool) {
 	if api.access == nil || api.stamping == nil || api.chunks == nil {
 		return granteeWrite{}, false
@@ -74,11 +76,12 @@ func (api *Api) inProcessGranteeWrite(r *http.Request) (granteeWrite, bool) {
 		return granteeWrite{}, false
 	}
 	var req granteeWrite
+	var named bool
+	var name string
 	if r.Method == http.MethodPatch {
-		list, err := swarm.ParseHexAddress(r.PathValue("address"))
-		if err != nil {
-			return granteeWrite{}, false
-		}
+		name = r.PathValue("address")
+		list, err := swarm.ParseHexAddress(name)
+		named = err != nil
 		req.list = list
 	}
 
@@ -128,6 +131,14 @@ func (api *Api) inProcessGranteeWrite(r *http.Request) (granteeWrite, bool) {
 		}
 		req.rLevel = l
 	}
+	// Resolved last, so a request bee would refuse anyway costs no ENS lookup.
+	if named {
+		list, ok := api.resolveName(name)
+		if !ok {
+			return granteeWrite{}, false
+		}
+		req.list = list
+	}
 	return req, true
 }
 
@@ -140,17 +151,18 @@ type granteeRead struct {
 
 // inProcessGranteeGet reports whether a GET /grantee/{address} request is
 // one the envelope serves itself, and returns it: a node with access
-// control, a hex grantee list reference, the cache left on (the node's Get
-// always caches) and a redundancy level bee takes. Bee gets the rest.
+// control, a grantee list reference as hex or as an ENS name or a CID that
+// resolves to one, the cache left on (the node's Get always caches) and a
+// redundancy level bee takes. A name is resolved once the rest of the
+// request is checked. Bee gets the rest.
 func (api *Api) inProcessGranteeGet(r *http.Request) (granteeRead, bool) {
 	if api.access == nil || api.chunks == nil {
 		return granteeRead{}, false
 	}
-	list, err := swarm.ParseHexAddress(r.PathValue("address"))
-	if err != nil {
-		return granteeRead{}, false
-	}
-	req := granteeRead{list: list, rLevel: redundancy.DefaultDownloadLevel}
+	name := r.PathValue("address")
+	list, err := swarm.ParseHexAddress(name)
+	named := err != nil
+	req := granteeRead{rLevel: redundancy.DefaultDownloadLevel}
 	if cache, present, ok := headerBool(r, SwarmCacheHeader); !ok || present && !cache {
 		return granteeRead{}, false
 	}
@@ -162,6 +174,13 @@ func (api *Api) inProcessGranteeGet(r *http.Request) (granteeRead, bool) {
 		}
 		req.rLevel = l
 	}
+	// Resolved last, so a request bee would refuse anyway costs no ENS lookup.
+	if named {
+		if list, named = api.resolveName(name); !named {
+			return granteeRead{}, false
+		}
+	}
+	req.list = list
 	return req, true
 }
 

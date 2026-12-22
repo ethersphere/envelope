@@ -22,8 +22,9 @@ import (
 // inProcessGranteeGet, which read their path and headers before bee sees
 // them. When one is taken, every header bee reads parses as bee parses it:
 // a hex batch ID for a write, a history address for PATCH, a hex list
-// reference for PATCH and GET, the cache left on for GET, and the redundancy
-// level bee would use.
+// reference for PATCH and GET (this parser has no resolver, so a name is
+// left to bee), the cache left on for GET, and the redundancy level bee
+// would use.
 func FuzzInProcessGrantee(f *testing.F) {
 	ref := strings.Repeat("ab", 32)
 	batch := strings.Repeat("ba", 32)

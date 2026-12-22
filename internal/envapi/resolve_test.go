@@ -153,6 +153,42 @@ func TestBzzGetNames(t *testing.T) {
 	}
 }
 
+// TestChunkGetNames checks that GET /chunks/{address} with an ENS name or a
+// CID is served in-process at the chunk the name resolves to, as bee serves
+// it. CIDs go through bee's own resolver, as the envelope builds it.
+func TestChunkGetNames(t *testing.T) {
+	store := newChunkStore()
+	data := testData(swarm.ChunkSize)
+	ref := store.split(t, data, false, redundancy.NONE)
+	beeResolver, err := newResolver(viper.New(), log.Noop)
+	if err != nil {
+		t.Fatalf("new resolver: %v", err)
+	}
+	ens := &fakeResolver{names: map[string]swarm.Address{"chunk.eth": ref}}
+
+	envHex := namesEnv(t, store, ens)
+	_, want := bytesRequest(t, http.MethodGet, envHex+"/chunks/"+ref.String(), nil)
+
+	tests := []struct {
+		name, path string
+		res        nameResolver
+	}{
+		{"ens name", "/chunks/chunk.eth", ens},
+		{"ens name under v1", "/v1/chunks/chunk.eth", ens},
+		{"manifest cid", "/chunks/" + testCID(t, ref, cidv1.SwarmManifestCodec), beeResolver},
+		{"feed cid", "/chunks/" + testCID(t, ref, cidv1.SwarmFeedCodec), beeResolver},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			env := namesEnv(t, store, tc.res)
+			resp, body := bytesRequest(t, http.MethodGet, env+tc.path, nil)
+			if resp.StatusCode != http.StatusOK || !bytes.Equal(body, want) {
+				t.Fatalf("got %d %d bytes, want 200 and the chunk", resp.StatusCode, len(body))
+			}
+		})
+	}
+}
+
 // TestNamesProxied checks that downloads by name the envelope can't resolve
 // go to bee unchanged, for bee to answer with its own error: a name the
 // resolver doesn't know, a CID of a codec bee refuses, and any name when
@@ -172,11 +208,17 @@ func TestNamesProxied(t *testing.T) {
 	}{
 		{name: "unknown ens name", path: "/bytes/nobody.eth", res: &fakeResolver{}, wantLookups: 1},
 		{name: "unknown ens name on bzz", path: "/bzz/nobody.eth/", res: &fakeResolver{}, wantLookups: 1},
+		{name: "unknown ens name on chunks", path: "/chunks/nobody.eth", res: &fakeResolver{}, wantLookups: 1},
+		{name: "unknown ens name on grantee", path: "/grantee/nobody.eth", res: &fakeResolver{}, wantLookups: 1},
 		{name: "ens name without an endpoint", path: "/bytes/swarm.eth", res: beeResolver, wantLookups: -1},
 		{name: "cid of another codec", path: "/bytes/" + testCID(t, ref, 0x70), res: beeResolver, wantLookups: -1},
 		{name: "no resolver", path: "/bytes/swarm.eth", wantLookups: -1},
+		{name: "no resolver on chunks", path: "/chunks/swarm.eth", wantLookups: -1},
 		{name: "bad header, no lookup", path: "/bytes/swarm.eth", header: map[string]string{"Swarm-Redundancy-Level": "9"}, res: &fakeResolver{names: map[string]swarm.Address{"swarm.eth": ref}}},
 		{name: "cache off, no lookup", path: "/bzz/swarm.eth/", header: map[string]string{"Swarm-Cache": "false"}, res: &fakeResolver{names: map[string]swarm.Address{"swarm.eth": ref}}},
+		{name: "cache header on chunks, no lookup", path: "/chunks/swarm.eth", header: map[string]string{"Swarm-Cache": "true"}, res: &fakeResolver{names: map[string]swarm.Address{"swarm.eth": ref}}},
+		{name: "cache off on grantee, no lookup", path: "/grantee/swarm.eth", header: map[string]string{"Swarm-Cache": "false"}, res: &fakeResolver{names: map[string]swarm.Address{"swarm.eth": ref}}},
+		{name: "chunk name of a short address", path: "/chunks/short.eth", res: &fakeResolver{names: map[string]swarm.Address{"short.eth": swarm.NewAddress(ref.Bytes()[:16])}}, wantLookups: 1},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -188,7 +230,8 @@ func TestNamesProxied(t *testing.T) {
 			defer bee.Close()
 			beeURL, _ := url.Parse(bee.URL)
 			store := newChunkStore()
-			srv := httptest.NewServer((&Api{beeURL: beeURL, chunks: store, resolver: tc.res}).newRouter())
+			access, _ := newAccess(t)
+			srv := httptest.NewServer((&Api{beeURL: beeURL, chunks: store, resolver: tc.res, access: access}).newRouter())
 			defer srv.Close()
 
 			resp, _ := bytesRequest(t, http.MethodGet, srv.URL+tc.path, tc.header)
