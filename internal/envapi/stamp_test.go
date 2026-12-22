@@ -62,15 +62,15 @@ type stampingEnv struct {
 	closeIssuers func() error
 }
 
-func newStampingEnv(t *testing.T, b testBatch) *stampingEnv {
-	t.Helper()
+func newStampingEnv(tb testing.TB, b testBatch) *stampingEnv {
+	tb.Helper()
 	key, err := crypto.GenerateSecp256k1Key()
 	if err != nil {
-		t.Fatal(err)
+		tb.Fatal(err)
 	}
 	owner, err := crypto.NewEthereumAddress(key.PublicKey)
 	if err != nil {
-		t.Fatal(err)
+		tb.Fatal(err)
 	}
 	opts := []batchstoremock.Option{batchstoremock.WithChainState(&postage.ChainState{
 		Block:        100,
@@ -95,12 +95,12 @@ func newStampingEnv(t *testing.T, b testBatch) *stampingEnv {
 	store := inmemstore.New()
 	issuers, err := postage.NewService(log.Noop, store, batches, 1, false)
 	if err != nil {
-		t.Fatal(err)
+		tb.Fatal(err)
 	}
 	closeIssuers := sync.OnceValue(issuers.Close)
-	t.Cleanup(func() { _ = closeIssuers() })
+	tb.Cleanup(func() { _ = closeIssuers() })
 	if err := issuers.Add(postage.NewStampIssuer("test", "", b.id, big.NewInt(1000), b.depth, b.bucketDepth, b.blockNumber, b.immutable)); err != nil {
-		t.Fatal(err)
+		tb.Fatal(err)
 	}
 
 	signer := crypto.NewDefaultSigner(key)

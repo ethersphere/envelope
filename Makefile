@@ -149,6 +149,10 @@ else
 	$(GO) test -race -failfast -timeout $(TEST_TIMEOUT) -v ./...
 endif
 
+.PHONY: bench-transport
+bench-transport: ## Measure what the way to the node costs (docs/benchmarks.md).
+	$(GO) test -run '^$$' -bench '^BenchmarkTransport$$' -benchtime 0.5s -count 5 ./internal/envapi
+
 .PHONY: test-conformance
 test-conformance: ## Run the conformance suite against BEE_API_URL (bee or the envelope).
 	@test -n "$(BEE_API_URL)" || { echo "set BEE_API_URL, e.g. BEE_API_URL=http://127.0.0.1:1733 make test-conformance"; exit 1; }
