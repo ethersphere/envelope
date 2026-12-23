@@ -152,11 +152,6 @@ func (api *Api) newRouter() http.Handler {
 		fmt.Fprintln(w, "pong")
 	}))
 
-	// The envelope's own metrics, for Prometheus. Scrapes are neither logged
-	// nor counted, as bee doesn't log its /metrics, which stays bee's: it is
-	// forwarded like any route the envelope doesn't have.
-	mux.Handle("GET /envelope/metrics", noSniffHandler(newCORSHandler(api.corsAllowedOrigins, metrics.handler())))
-
 	proxy := newBeeProxy(api.beeURL, logger)
 
 	// handleAPI registers one of bee's API routes the envelope serves, at
@@ -166,6 +161,13 @@ func (api *Api) newRouter() http.Handler {
 		mux.Handle(pattern, h)
 		mux.Handle(method+" /"+beeAPIVersion+path, h)
 	}
+
+	// Metrics: GET /metrics serves bee's metrics with the envelope's own
+	// (metrics.go), for one scrape of the process. Scrapes are neither
+	// logged nor counted, as bee does with its /metrics. Other methods go to
+	// bee.
+	handleAPI("GET /metrics", noSniffHandler(newCORSHandler(api.corsAllowedOrigins,
+		metrics.handler(api.beeURL, &http.Client{Transport: proxy.Transport}, newErrorLog(logger, "metrics")))))
 
 	// Chunk read: GET /chunks/{address} for a plain hex address is served
 	// in-process from the node's netstore. Everything else on this pattern

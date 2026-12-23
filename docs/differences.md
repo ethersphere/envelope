@@ -38,9 +38,9 @@ None of these changes what a client has to do: bee-js and bee-dashboard turn eve
 
 | # | What | Envelope | Bee |
 |---|---|---|---|
-| D11 | Requests on the envelope's own routes | Not counted in bee's API metrics on `/metrics` (`bee_api_request_count`, `bee_api_response_duration_seconds`, `bee_api_response_code_count`, and the content, upload and download duration and speed histograms), and no tracing spans. The envelope has its own on `GET /envelope/metrics`: `envelope_request_duration_seconds` (by route, method and status code), and, for its chunk calls to the node, `envelope_node_call_duration_seconds` and `envelope_node_calls_in_flight` | Counted, and traced on the upload routes |
+| D11 | Requests on the envelope's own routes | Not counted in bee's API metrics on `/metrics` (`bee_api_request_count`, `bee_api_response_duration_seconds`, `bee_api_response_code_count`, and the content, upload and download duration and speed histograms), and no tracing spans. The envelope has its own, served with bee's on `GET /metrics`: `envelope_request_duration_seconds` (by route, method and status code), and, for its chunk calls to the node, `envelope_node_call_duration_seconds` and `envelope_node_calls_in_flight` | Counted, and traced on the upload routes |
 
-The envelope has no tracing yet: a gap, not a choice. Dashboards built on bee's API metrics see only the requests the envelope forwards; scrape `/envelope/metrics` too for the rest. The node's own metrics (push, retrieval, the store) still count the work these routes do through the node's RPC.
+The envelope has no tracing yet: a gap, not a choice. Dashboards built on bee's API metrics see only the requests the envelope forwards; the `envelope_` metrics on the same `/metrics` count the rest. The node's own metrics (push, retrieval, the store) still count the work these routes do through the node's RPC.
 
 Requests the envelope forwards are logged by bee only. The access log of a route therefore depends on which of the two served it; `test/conformance/run.sh` uses that to check which routes the envelope served.
 
