@@ -7,7 +7,10 @@ package envapi
 import (
 	"context"
 	"errors"
+	"fmt"
+	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -15,6 +18,8 @@ import (
 	"github.com/ethersphere/bee/v2/pkg/swarm"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
+	dto "github.com/prometheus/client_model/go"
+	"github.com/prometheus/common/expfmt"
 )
 
 // metricsNamespace is prefixed to the envelope's metrics, to tell them from
@@ -29,13 +34,15 @@ const transportInProcess = "in_process"
 // metrics are the envelope's own metrics. The Server keeps one set for its
 // whole life, so the counts carry over when the node's router takes over.
 type metrics struct {
+	registry         *prometheus.Registry
 	requestDuration  *prometheus.HistogramVec
 	nodeCallDuration *prometheus.HistogramVec
 	nodeCallsRunning *prometheus.GaugeVec
 }
 
 func newMetrics() *metrics {
-	return &metrics{
+	m := &metrics{
+		registry: prometheus.NewRegistry(),
 		requestDuration: prometheus.NewHistogramVec(
 			prometheus.HistogramOpts{
 				Namespace: metricsNamespace,
@@ -65,6 +72,57 @@ func newMetrics() *metrics {
 			},
 			[]string{"op", "transport"},
 		),
+	}
+	m.registry.MustRegister(m.requestDuration, m.nodeCallDuration, m.nodeCallsRunning)
+	return m
+}
+
+// handler serves bee's metrics and the envelope's together, in the format
+// the scraper asks for, so one scrape of /metrics gets both: the envelope
+// runs bee in the same process, and the namespaces (bee_, envelope_) keep
+// them apart. Bee's are read from its /metrics at each scrape; when that
+// fails, so does the scrape (500), as a scrape of bee would.
+func (m *metrics) handler(bee *url.URL, client *http.Client, errorLog promhttp.Logger) http.Handler {
+	opts := promhttp.HandlerOpts{ErrorLog: errorLog}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gatherers := prometheus.Gatherers{beeMetrics{ctx: r.Context(), url: bee, client: client}, m.registry}
+		promhttp.HandlerFor(gatherers, opts).ServeHTTP(w, r)
+	})
+}
+
+// beeMetrics gathers bee's metrics from its /metrics.
+type beeMetrics struct {
+	ctx    context.Context
+	url    *url.URL
+	client *http.Client
+}
+
+func (b beeMetrics) Gather() ([]*dto.MetricFamily, error) {
+	req, err := http.NewRequestWithContext(b.ctx, http.MethodGet, b.url.JoinPath("metrics").String(), nil)
+	if err != nil {
+		return nil, err
+	}
+	// Protobuf: bee's metrics as they are, native histograms and exemplars
+	// included, which the text format would drop.
+	req.Header.Set("Accept", string(expfmt.NewFormat(expfmt.TypeProtoDelim)))
+	resp, err := b.client.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("bee metrics: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("bee metrics: %s", resp.Status)
+	}
+	var families []*dto.MetricFamily
+	dec := expfmt.NewDecoder(resp.Body, expfmt.ResponseFormat(resp.Header))
+	for {
+		f := new(dto.MetricFamily)
+		if err := dec.Decode(f); errors.Is(err, io.EOF) {
+			return families, nil
+		} else if err != nil {
+			return nil, fmt.Errorf("bee metrics: %w", err)
+		}
+		families = append(families, f)
 	}
 }
 

@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/ethersphere/bee/v2/pkg/cac"
@@ -20,6 +21,7 @@ import (
 	"github.com/ethersphere/bee/v2/pkg/swarm"
 	"github.com/ethersphere/bee/v2/pkg/topology"
 	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/promhttp"
 	dto "github.com/prometheus/client_model/go"
 )
 
@@ -69,6 +71,83 @@ func TestRequestMetrics(t *testing.T) {
 	}
 	if got := histogramCounts(t, m.requestDuration); !maps.Equal(got, want) {
 		t.Fatalf("counted requests = %v, want %v", got, want)
+	}
+}
+
+// TestMetricsRoute checks that GET /metrics serves bee's metrics with the
+// envelope's, at its path and under /v1, without counting itself; that other
+// methods stay bee's; and that the scrape fails when bee's metrics do.
+func TestMetricsRoute(t *testing.T) {
+	beeRegistry := prometheus.NewRegistry()
+	beeCounter := prometheus.NewCounter(prometheus.CounterOpts{Namespace: "bee", Name: "test_total", Help: "A bee metric."})
+	beeRegistry.MustRegister(beeCounter)
+	beeCounter.Add(7)
+	var beeDown atomic.Bool
+	bee := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Path == "/metrics" {
+			if beeDown.Load() {
+				http.Error(w, "down", http.StatusServiceUnavailable)
+				return
+			}
+			promhttp.HandlerFor(beeRegistry, promhttp.HandlerOpts{}).ServeHTTP(w, r)
+			return
+		}
+		(&fakeBee{}).ServeHTTP(w, r)
+	}))
+	defer bee.Close()
+	beeURL, err := url.Parse(bee.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := newMetrics()
+	router := (&Api{beeURL: beeURL, metrics: m}).newRouter()
+	do := func(method, path string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), method, path, nil))
+		return rec
+	}
+
+	do(http.MethodGet, "/envelope/ping")
+	c := measuredChunks{Chunks: &fakeChunks{}, metrics: m, transport: transportInProcess}
+	_, _ = c.Get(t.Context(), swarm.ZeroAddress)
+	do(http.MethodGet, "/metrics")
+
+	for _, path := range []string{"/metrics", "/v1/metrics"} {
+		rec := do(http.MethodGet, path)
+		if rec.Code != http.StatusOK || !strings.HasPrefix(rec.Header().Get("Content-Type"), "text/plain") || rec.Header().Get("X-From-Bee") != "" {
+			t.Fatalf("%s: got %d %q, want the envelope's 200 text/plain", path, rec.Code, rec.Header().Get("Content-Type"))
+		}
+		body := rec.Body.String()
+		for _, want := range []string{
+			`bee_test_total 7`,
+			`envelope_request_duration_seconds_count{code="200",method="get",route="/envelope/ping"} 1`,
+			`envelope_node_call_duration_seconds_count{op="get",result="internal",transport="in_process"} 1`,
+			`envelope_node_calls_in_flight{op="get",transport="in_process"} 0`,
+		} {
+			if !strings.Contains(body, want+"\n") {
+				t.Errorf("%s: metrics lack %s", path, want)
+			}
+		}
+		if strings.Contains(body, "/metrics") {
+			t.Errorf("%s: the metrics route counts itself", path)
+		}
+		if t.Failed() {
+			t.Log(body)
+		}
+	}
+
+	for _, req := range []struct{ method, path string }{
+		{http.MethodPost, "/metrics"},
+		{http.MethodGet, "/envelope/metrics"},
+	} {
+		if do(req.method, req.path).Header().Get("X-From-Bee") != "yes" {
+			t.Errorf("%s %s: answered by the envelope, want bee", req.method, req.path)
+		}
+	}
+
+	beeDown.Store(true)
+	if rec := do(http.MethodGet, "/metrics"); rec.Code != http.StatusInternalServerError {
+		t.Errorf("bee's metrics failing: got %d, want 500", rec.Code)
 	}
 }
 

@@ -162,6 +162,13 @@ func (api *Api) newRouter() http.Handler {
 		mux.Handle(method+" /"+beeAPIVersion+path, h)
 	}
 
+	// Metrics: GET /metrics serves bee's metrics with the envelope's own
+	// (metrics.go), for one scrape of the process. Scrapes are neither
+	// logged nor counted, as bee does with its /metrics. Other methods go to
+	// bee.
+	handleAPI("GET /metrics", noSniffHandler(newCORSHandler(api.corsAllowedOrigins,
+		metrics.handler(api.beeURL, &http.Client{Transport: proxy.Transport}, newErrorLog(logger, "metrics")))))
+
 	// Chunk read: GET /chunks/{address} for a plain hex address is served
 	// in-process from the node's netstore. Everything else on this pattern
 	// goes to bee, which already handles it: HEAD (bee's local-only existence
