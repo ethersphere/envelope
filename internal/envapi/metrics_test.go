@@ -75,8 +75,8 @@ func TestRequestMetrics(t *testing.T) {
 }
 
 // TestMetricsRoute checks that GET /metrics serves bee's metrics with the
-// envelope's, at its path and under /v1, without counting itself; that other
-// methods stay bee's; and that the scrape fails when bee's metrics do.
+// envelope's, without counting itself; that other methods and /v1/metrics
+// stay bee's; and that the scrape fails when bee's metrics do.
 func TestMetricsRoute(t *testing.T) {
 	beeRegistry := prometheus.NewRegistry()
 	beeCounter := prometheus.NewCounter(prometheus.CounterOpts{Namespace: "bee", Name: "test_total", Help: "A bee metric."})
@@ -112,7 +112,7 @@ func TestMetricsRoute(t *testing.T) {
 	_, _ = c.Get(t.Context(), swarm.ZeroAddress)
 	do(http.MethodGet, "/metrics")
 
-	for _, path := range []string{"/metrics", "/v1/metrics"} {
+	for _, path := range []string{"/metrics"} {
 		rec := do(http.MethodGet, path)
 		if rec.Code != http.StatusOK || !strings.HasPrefix(rec.Header().Get("Content-Type"), "text/plain") || rec.Header().Get("X-From-Bee") != "" {
 			t.Fatalf("%s: got %d %q, want the envelope's 200 text/plain", path, rec.Code, rec.Header().Get("Content-Type"))
@@ -138,6 +138,7 @@ func TestMetricsRoute(t *testing.T) {
 
 	for _, req := range []struct{ method, path string }{
 		{http.MethodPost, "/metrics"},
+		{http.MethodGet, "/v1/metrics"},
 		{http.MethodGet, "/envelope/metrics"},
 	} {
 		if do(req.method, req.path).Header().Get("X-From-Bee") != "yes" {

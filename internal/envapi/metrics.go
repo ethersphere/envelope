@@ -42,6 +42,9 @@ type metrics struct {
 
 func newMetrics() *metrics {
 	m := &metrics{
+		// No Go or process collectors: bee's /metrics already has them for
+		// this process, and the same names in both would fail every scrape
+		// of /metrics, which serves the two together.
 		registry: prometheus.NewRegistry(),
 		requestDuration: prometheus.NewHistogramVec(
 			prometheus.HistogramOpts{
