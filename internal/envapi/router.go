@@ -130,14 +130,19 @@ func (api *Api) newRouter() http.Handler {
 	if logger == nil {
 		logger = log.Noop
 	}
+	metrics := api.metrics
+	if metrics == nil {
+		metrics = newMetrics()
+	}
 
 	// Routes the envelope serves itself get the same response headers bee
-	// adds to its own routes, and an access log entry like bee's ("envelope
-	// api access", at debug level). Proxied routes get neither here: bee sets
-	// the headers and logs the request itself.
+	// adds to its own routes, an access log entry like bee's ("envelope api
+	// access", at debug level) and the envelope's request metrics
+	// (metrics.go). Proxied routes get none of them here: bee sets the
+	// headers, and logs and counts the request itself.
 	accessLog := httpaccess.NewHTTPAccessLogHandler(logger, nil, "envelope api access")
 	own := func(h http.HandlerFunc) http.Handler {
-		return accessLog(noSniffHandler(newCORSHandler(api.corsAllowedOrigins, h)))
+		return metrics.instrument(accessLog(noSniffHandler(newCORSHandler(api.corsAllowedOrigins, h))))
 	}
 
 	// GET (and HEAD) only: POST /envelope/{address} is bee's stamp signing
@@ -156,6 +161,13 @@ func (api *Api) newRouter() http.Handler {
 		mux.Handle(pattern, h)
 		mux.Handle(method+" /"+beeAPIVersion+path, h)
 	}
+
+	// Metrics: GET /metrics serves bee's metrics with the envelope's own
+	// (metrics.go), for one scrape of the process. Scrapes are neither
+	// logged nor counted, as bee does with its /metrics. Other methods go to
+	// bee, and so does /v1/metrics: bee has no /v1 copy of this route.
+	mux.Handle("GET /metrics", noSniffHandler(newCORSHandler(api.corsAllowedOrigins,
+		metrics.handler(api.beeURL, &http.Client{Transport: proxy.Transport}, newErrorLog(logger, "metrics")))))
 
 	// Chunk read: GET /chunks/{address} for a plain hex address is served
 	// in-process from the node's netstore. Everything else on this pattern

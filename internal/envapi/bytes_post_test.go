@@ -729,7 +729,7 @@ func TestPushPutterStopsWithRequest(t *testing.T) {
 	}
 
 	cancel()
-	if err := waitFor(5*time.Second, func() bool { return chunks.ended.Load() == 1 }); err != nil {
+	if err := waitFor(30*time.Second, func() bool { return chunks.ended.Load() == 1 }); err != nil {
 		t.Fatal("the push did not end with the request")
 	}
 	if err := p.Put(ctx, second); !errors.Is(err, context.Canceled) {

@@ -30,6 +30,7 @@ Checked against envelope `main` @ `15e4b4a` (2026-12-15), plus the deferred `POS
   - the ACT grantee list: `POST /grantee` and `PATCH /grantee/{address}` with a batch ID create and update the node's grantee list with `node.AccessControl` (bee's controller, with the node's key), in bee's order: the tag (deferred or pinned writes, the default), the body (`grantees`, or `add` and `revoke`, as hex public keys), the batch, the update. The grantee list, history and access control trie are stamped with the node's stamping state and pushed or stored under the tag as `POST /bytes` does; the answer is bee's `ref` and `historyref` (201 for POST, 200 for PATCH), with bee's statuses and messages. As in bee, a deferred write's tag names the access control trie. One difference: a failed update drops what the write stored, where bee leaves its upload session open. `GET /grantee/{address}` decrypts the list with the node's key and lists the grantees. Writes without a body, headers bee would refuse (a `PATCH` without `Swarm-Act-History-Address` too) and `Swarm-Cache: false` go to bee;
   - `POST /envelope/{address}` with a batch ID (`Swarm-Postage-Batch-Id`): signs a stamp for the address with the node's batch and key, from the same stamping state, and returns it (`issuer`, `index`, `timestamp`, `signature`, bee's 201) for the client to attach to an upload. Bee's 404/422/402/500 answers are kept. A request whose address or batch ID isn't 32 bytes of hex still goes to bee;
   - `GET /envelope/ping`. Other methods on that path go to bee.
+  - `GET /metrics`: bee's metrics (read from bee's `/metrics` at each scrape) and the envelope's own (`envelope_*`) together, so one Prometheus scrape of the process gets both. When bee's metrics can't be read, the scrape fails (500). Other methods, and `/v1/metrics` (bee serves `/metrics` only at its path), go to bee.
 
   Where the envelope answers differently from bee on purpose is listed in [differences.md](differences.md).
 
@@ -117,7 +118,10 @@ What the envelope tests cover:
 
 | Test | Checks |
 |---|---|
-| `TestRequestsForwardedToBee` | Many bee routes (`/chunks`, `/health`, `/bytes`, `/bzz`, `/v1/…`, pins, stamps, feeds, `/metrics`) reach a fake bee unchanged, and its response comes back unchanged |
+| `TestRequestsForwardedToBee` | Many bee routes (`/chunks`, `/health`, `/bytes`, `/bzz`, `/v1/…`, pins, stamps, feeds, `POST /metrics`) reach a fake bee unchanged, and its response comes back unchanged |
+| `TestRequestMetrics` | The envelope's own routes are counted by route pattern, method and status code, `/v1` under the same route; requests forwarded to bee are not |
+| `TestNodeCallMetrics` | Chunk gets and puts to the node are counted by operation, transport and result, and as in flight while they run; a call the caller gave up on is `canceled` |
+| `TestMetricsRoute` | `GET /metrics` serves bee's metrics with the envelope's and does not count itself; other methods and `/v1/metrics` (bee has none) go to bee; a 500 when bee's metrics fail |
 | `TestUpgradeForwardedToBee` | A WebSocket-style upgrade passes through, and data flows both ways |
 | `TestChunkWritePassthrough`, `TestChunksBeeUnavailable` | `POST /chunks` headers and body; 502 when bee's API is down |
 | `TestChunkStreamPutGet`, `TestChunkStreamStamps`, `TestChunkStreamRequestErrors`, `TestChunkStreamTooNewBatch`, `TestChunkStreamHandshake`, `TestChunkStreamRouting`, `TestChunkStreamProtocolErrors`, `TestChunkStreamTooLarge`, `TestChunkStreamRelay`, `TestChunkStreamRelayRefused`, `TestChunkStreamShutdown` | In-process `/chunks/stream`: bee's subprotocol selected; uploads stamped with the connection's or the request's batch (a stamp valid for the chunk) or with the client's stamp (pushed as it came), read back; bee's reply per refused request and per failed download or push, the stream carrying on; bee's handshake answers for a connection batch (404, 422, 500) and another origin (403); which handshakes go to bee (no upgrade, HEAD, no node, malformed headers, a tag, the cache off by default); bee's close frames for a text message, a message that isn't a request, one without a body and one over the frame limit; a `CACHE_DISABLE` download relayed to bee on one stream of bee's protocol, and bee's `read chunk failed` when bee doesn't select it; `node shutting down` when the envelope stops, also for a stream opened after |
@@ -191,6 +195,8 @@ The node keeps running in this terminal. Run the tests below from a second termi
 **T1: the envelope answers**
 ```sh
 curl -s http://127.0.0.1:1733/envelope/ping        # pong
+curl -s http://127.0.0.1:1733/metrics | grep -c '^bee_'           # bee's metrics
+curl -s http://127.0.0.1:1733/metrics | grep '^envelope_'          # and the envelope's
 ```
 
 **T2: the whole bee API through the envelope.** Same status and body on both ports.

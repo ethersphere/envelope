@@ -79,7 +79,7 @@ func TestRequestsForwardedToBee(t *testing.T) {
 		{http.MethodDelete, "/pins/aabb", "", ""},
 		{http.MethodGet, "/stamps", "", ""},
 		{http.MethodPost, "/feeds/owner/topic", "type=sequence", ""},
-		{http.MethodGet, "/metrics", "", ""},
+		{http.MethodPost, "/metrics", "", ""},
 	}
 	for _, tc := range tests {
 		t.Run(tc.method+tc.path, func(t *testing.T) {

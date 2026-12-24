@@ -57,8 +57,10 @@ const (
 
 type Api struct {
 	logger log.Logger
-	beeURL *url.URL    // base URL of the bee API that proxied routes forward to
-	chunks node.Chunks // in-process access to the node's netstore; nil when no node
+	// metrics are the envelope's own metrics; nil records them nowhere.
+	metrics *metrics
+	beeURL  *url.URL    // base URL of the bee API that proxied routes forward to
+	chunks  node.Chunks // in-process access to the node's netstore; nil when no node
 	// rpc is the node's RPC service without the wait for peers, for PSS
 	// sends, which bee fails at once without peers; nil when no node.
 	rpc node.Chunks
@@ -129,6 +131,8 @@ type Server struct {
 	addr   string
 	logger log.Logger
 	beeURL *url.URL
+	// metrics is shared by the routers; set by the first newAPI.
+	metrics *metrics
 	// stopped is set by Stop: a router built after it is not used.
 	stopped bool
 
@@ -316,8 +320,12 @@ func (s *Server) listen(ctx context.Context, cfg *viper.Viper) (string, error) {
 func (s *Server) newAPI(cfg *viper.Viper) *Api {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.metrics == nil {
+		s.metrics = newMetrics()
+	}
 	return &Api{
 		logger:             s.logger,
+		metrics:            s.metrics,
 		beeURL:             s.beeURL,
 		corsAllowedOrigins: cfg.GetStringSlice(optionCORSAllowedOrigins),
 		gate:               &stampGate{},
@@ -333,8 +341,11 @@ func (s *Server) serveNode(b *node.Bee, cfg *viper.Viper) error {
 	if delay == 0 {
 		delay = noPeerRetryDelay
 	}
-	api.chunks = waitForPeers{Chunks: b.Chunks, delay: delay}
-	api.rpc = b.Chunks
+	// Measured under the wait for peers, so the wait is not counted as time
+	// in the node.
+	chunks := measuredChunks{Chunks: b.Chunks, metrics: api.metrics, transport: transportInProcess}
+	api.chunks = waitForPeers{Chunks: chunks, delay: delay}
+	api.rpc = chunks
 	api.overlay = b.Overlay
 	api.stabilized = b.Stabilized
 	api.stamping = b.Stamping
