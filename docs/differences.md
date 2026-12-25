@@ -19,8 +19,7 @@ None of these changes what a client has to do: bee-js and bee-dashboard turn eve
 
 | # | Route | Case | Envelope | Bee | Why | Pinned by |
 |---|---|---|---|---|---|---|
-| D3 | `PUT /stewardship` | A failed re-upload; and every re-upload | After a failed one, saves the batch's counters. Every one puts the re-uploaded chunks in the node's cache | Saves the counters only after a re-upload that went through; reads the chunks it pushes without caching them | Counters are saved the same way after every upload (as after a failed `POST /bytes`), so a stamp issued is never forgotten. The cache: the node's `Get` always caches (the SWIP leaves caching control for later) | No test |
-| D8 | `POST /bytes` with ACT, `POST` and `PATCH /grantee` | The ACT encryption or the grantee update fails | Drops the chunks the request stored | Leaves its upload session open | The envelope's upload helper ends every upload once, committed or aborted (`internal/envapi/upload.go`) | No test |
+| D3 | `PUT /stewardship` | Every re-upload | Puts the re-uploaded chunks in the node's cache | Reads the chunks it pushes without caching them | The node's `Get` always caches (the SWIP leaves caching control for later) | No test |
 | D10 | `GET /pins/check` (all pins) | A check of every pin runs through bee's port | A check through the envelope's port can still run (429 only for a second one on the same port) | 429 for a second one | Each port keeps its own guard; bee's guard is inside bee's API, out of the envelope's reach. Goes away when bee's user API is turned off | `TestPinCheckAllOnce` (the envelope's guard) |
 
 ## Failures bee doesn't survive
@@ -39,9 +38,9 @@ None of these changes what a client has to do: bee-js and bee-dashboard turn eve
 
 | # | What | Envelope | Bee |
 |---|---|---|---|
-| D11 | Requests on the envelope's own routes | Not counted in bee's API metrics on `/metrics` (`bee_api_request_count`, `bee_api_response_duration_seconds`, `bee_api_response_code_count`, and the content, upload and download duration and speed histograms), and no tracing spans | Counted, and traced on the upload routes |
+| D11 | Requests on the envelope's own routes | Not counted in bee's API metrics on `/metrics` (`bee_api_request_count`, `bee_api_response_duration_seconds`, `bee_api_response_code_count`, and the content, upload and download duration and speed histograms), and no tracing spans. The envelope has its own, served with bee's on `GET /metrics`: `envelope_request_duration_seconds` (by route, method and status code), and, for its chunk calls to the node, `envelope_node_call_duration_seconds` and `envelope_node_calls_in_flight` | Counted, and traced on the upload routes |
 
-This is a gap, not a choice: the envelope has no metrics or tracing of its own yet. Dashboards built on bee's API metrics see only the requests the envelope forwards. The node's own metrics (push, retrieval, the store) still count the work these routes do through the node's RPC.
+The envelope has no tracing yet: a gap, not a choice. Dashboards built on bee's API metrics see only the requests the envelope forwards; the `envelope_` metrics on the same `/metrics` count the rest. The node's own metrics (push, retrieval, the store) still count the work these routes do through the node's RPC.
 
 Requests the envelope forwards are logged by bee only. The access log of a route therefore depends on which of the two served it; `test/conformance/run.sh` uses that to check which routes the envelope served.
 

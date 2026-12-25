@@ -232,15 +232,18 @@ func (api *Api) socPostHandler(w http.ResponseWriter, r *http.Request, up chunkU
 }
 
 // socStampError maps a stampChunk error to the status and message bee's
-// POST /soc gives when it stamps the chunk itself. Unlike POST /chunks, bee
-// answers any failure to stamp (a full bucket too) with 400 "chunk write
-// error", and a failed batch lookup with a bare 400.
+// POST /soc gives when it stamps the chunk itself: 402 for a full bucket,
+// 400 "chunk write error" for any other failure to stamp, and a bare 400
+// for a failed batch lookup.
 func socStampError(err error) (int, any) {
 	if status, msg, ok := stamperError(err); ok {
 		return status, msg
 	}
 	if errors.Is(err, errStamperSetup) {
 		return http.StatusBadRequest, nil
+	}
+	if errors.Is(err, postage.ErrBucketFull) {
+		return http.StatusPaymentRequired, msgBatchOverissued
 	}
 	return http.StatusBadRequest, msgChunkWriteError
 }

@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"testing"
 	"time"
@@ -157,5 +158,13 @@ func TestStartWaitsForPeers(t *testing.T) {
 	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusCreated || chunks.calls != 3 {
 		t.Fatalf("got %d after %d puts, want 201 after 3", resp.StatusCode, chunks.calls)
+	}
+	// Each try is a call to the node of its own in the metrics.
+	want := map[string]uint64{
+		"op=put result=ok transport=in_process":          1,
+		"op=put result=unavailable transport=in_process": 2,
+	}
+	if got := histogramCounts(t, s.metrics.nodeCallDuration); !maps.Equal(got, want) {
+		t.Fatalf("counted calls = %v, want %v", got, want)
 	}
 }

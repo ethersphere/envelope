@@ -7,6 +7,7 @@ package envapi
 import (
 	"context"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -106,11 +107,9 @@ func (api *Api) stewardshipGetHandler(w http.ResponseWriter, r *http.Request, re
 // stewardshipPutHandler mirrors bee's PUT /stewardship/{address}: it walks
 // the content under the reference, stamps every chunk with the node's batch
 // and pushes it through the node's RPC service, as bee's steward does, with
-// the same statuses and messages.
-//
-// One difference is deliberate: the batch's counters are saved after a
-// failed re-upload too, as after a failed POST /bytes, where bee saves them
-// only after one that went through.
+// the same statuses and messages. As in bee, the batch's counters are saved
+// after a failed re-upload too: the chunks stamped before the failure have
+// used up their stamp indices.
 func (api *Api) stewardshipPutHandler(w http.ResponseWriter, r *http.Request, req stewardshipRequest) {
 	stamper, save, err := api.newStamper(req.batchID)
 	if err != nil {
@@ -126,7 +125,11 @@ func (api *Api) stewardshipPutHandler(w http.ResponseWriter, r *http.Request, re
 		_ = save()
 		api.log().Debug("re-upload failed", "chunk_address", req.addr, "error", err)
 		api.log().Error(nil, "re-upload failed")
-		jsonhttp.InternalServerError(w, "re-upload failed")
+		if errors.Is(err, postage.ErrBucketFull) {
+			jsonhttp.PaymentRequired(w, msgBatchOverissued)
+		} else {
+			jsonhttp.InternalServerError(w, "re-upload failed")
+		}
 		return
 	}
 	if err := save(); err != nil {
