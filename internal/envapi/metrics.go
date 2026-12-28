@@ -5,6 +5,7 @@
 package envapi
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -26,10 +27,13 @@ import (
 // bee's.
 const metricsNamespace = "envelope"
 
-// transportInProcess is the transport label of calls made directly to the
-// embedded node. Another way to reach a node gets a label of its own, so the
-// two can be compared.
-const transportInProcess = "in_process"
+// The transport label of calls to the node: made directly, or over the
+// chunk RPC. Gets go over the chunk RPC and puts directly, so the two can
+// be compared.
+const (
+	transportInProcess = "in_process"
+	transportGRPC      = "grpc"
+)
 
 // metrics are the envelope's own metrics. The Server keeps one set for its
 // whole life, so the counts carry over when the node's router takes over.
@@ -146,17 +150,21 @@ func routeLabel(r *http.Request) string {
 // measuredChunks is a node's chunk service that records its calls.
 type measuredChunks struct {
 	node.Chunks
-	metrics   *metrics
-	transport string
+	metrics *metrics
+	// transport is the label of both operations, unless getTransport or
+	// putTransport gives one of them its own.
+	transport    string
+	getTransport string
+	putTransport string
 }
 
 func (c measuredChunks) Get(ctx context.Context, addr swarm.Address) (ch swarm.Chunk, err error) {
-	defer c.metrics.nodeCall("get", c.transport)(&err)
+	defer c.metrics.nodeCall("get", cmp.Or(c.getTransport, c.transport))(&err)
 	return c.Chunks.Get(ctx, addr)
 }
 
 func (c measuredChunks) Put(ctx context.Context, addr swarm.Address, data, stamp []byte) (receipt *node.UploadReceipt, err error) {
-	defer c.metrics.nodeCall("put", c.transport)(&err)
+	defer c.metrics.nodeCall("put", cmp.Or(c.putTransport, c.transport))(&err)
 	return c.Chunks.Put(ctx, addr, data, stamp)
 }
 

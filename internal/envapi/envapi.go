@@ -124,6 +124,12 @@ type Server struct {
 	streams *streamSet
 	// resolver is closed by Stop, once no request uses it; nil when no node.
 	resolver io.Closer
+	// The node's chunk RPC, which Get goes over: its client, the function
+	// that stops the node's server, and the directory of its socket. Set by
+	// serveChunks, cleared by closeChunks.
+	chunkClient  io.Closer
+	stopChunkRPC func()
+	chunkDir     string
 	// router serves the requests: until the node is up, one that forwards
 	// everything to bee; then the full one (use).
 	router atomic.Pointer[http.Handler]
@@ -209,6 +215,7 @@ func (s *Server) stop(srv *http.Server) error {
 	gate.close()
 	if err == nil {
 		s.closeResolver()
+		s.closeChunks()
 		return nil
 	}
 
@@ -219,6 +226,8 @@ func (s *Server) stop(srv *http.Server) error {
 		time.Sleep(10 * time.Millisecond)
 	}
 	s.closeResolver()
+	// After the requests: one still running reads its chunks over the socket.
+	s.closeChunks()
 	if n := s.running.Load(); n > 0 {
 		return fmt.Errorf("envelope api shutdown: %w: %d requests still running", err, n)
 	}
@@ -341,9 +350,13 @@ func (s *Server) serveNode(b *node.Bee, cfg *viper.Viper) error {
 	if delay == 0 {
 		delay = noPeerRetryDelay
 	}
+	nodeChunks, err := s.serveChunks(b.Chunks)
+	if err != nil {
+		return err
+	}
 	// Measured under the wait for peers, so the wait is not counted as time
 	// in the node.
-	chunks := measuredChunks{Chunks: b.Chunks, metrics: api.metrics, transport: transportInProcess}
+	chunks := measuredChunks{Chunks: nodeChunks, metrics: api.metrics, getTransport: transportGRPC, putTransport: transportInProcess}
 	api.chunks = waitForPeers{Chunks: chunks, delay: delay}
 	api.rpc = chunks
 	api.overlay = b.Overlay
@@ -357,6 +370,7 @@ func (s *Server) serveNode(b *node.Bee, cfg *viper.Viper) error {
 	api.batches = newBatchWrites(b.Stamping)
 	resolver, err := newResolver(cfg, api.logger)
 	if err != nil {
+		s.closeChunks()
 		return err
 	}
 	api.resolver = resolver
@@ -365,7 +379,11 @@ func (s *Server) serveNode(b *node.Bee, cfg *viper.Viper) error {
 	s.mu.Unlock()
 	if s.use(api) {
 		api.logger.Info("envelope api serving the node")
+		return nil
 	}
+	// Stop ran while the node was being served: no request will use the
+	// socket, and Stop found none to close.
+	s.closeChunks()
 	return nil
 }
 
