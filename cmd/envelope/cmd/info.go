@@ -26,6 +26,7 @@ func extraCommands() []*cobra.Command {
 				return err
 			},
 		},
+		serveCmd(),
 	}
 }
 

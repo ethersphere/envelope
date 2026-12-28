@@ -8,6 +8,11 @@
 #
 #   test/conformance/run.sh bee        # the suite against bee's own API
 #   test/conformance/run.sh envelope   # the suite against the envelope API
+#   test/conformance/run.sh envelope-split
+#                                      # the suite against an envelope that
+#                                      # runs as its own process, next to a
+#                                      # bee node (BEE_BIN) it calls over the
+#                                      # chunk RPC
 #   HOLD=1 test/conformance/run.sh envelope
 #                                      # start the same node, print its
 #                                      # endpoints, and keep it up for manual
@@ -34,8 +39,9 @@
 # ENVELOPE_BIN).
 set -euo pipefail
 
-target=${1:?usage: $0 bee|envelope}
+target=${1:?usage: $0 bee|envelope|envelope-split}
 bin=${ENVELOPE_BIN:-dist/envelope}
+bee_bin=${BEE_BIN:-../bee/dist/bee}
 bee_addr=${BEE_ADDR:-127.0.0.1:21633}
 env_addr=${ENVELOPE_ADDR:-127.0.0.1:21733}
 p2p_addr=${P2P_ADDR:-127.0.0.1:21634}
@@ -54,22 +60,30 @@ cleanup() {
 
 case $target in
 bee) url=http://$bee_addr ;;
-envelope) url=http://$env_addr ;;
+envelope | envelope-split) url=http://$env_addr ;;
 *)
-	echo "unknown target $target: want bee or envelope" >&2
+	echo "unknown target $target: want bee, envelope or envelope-split" >&2
 	exit 2
 	;;
 esac
 
+if [ "$target" = envelope-split ]; then
+	[ -x "$bee_bin" ] || {
+		echo "$bee_bin not found: run make binary in the bee repository first" >&2
+		exit 2
+	}
+fi
 [ -x "$bin" ] || {
 	echo "$bin not found: run make binary first" >&2
 	exit 2
 }
 
 node=
+api= # the envelope process, for envelope-split
 chain=
 stop() {
 	# Either may have exited already, so neither kill nor wait may fail here.
+	[ -z "$api" ] || { kill "$api" 2>/dev/null || true; wait "$api" 2>/dev/null || true; }
 	[ -z "$node" ] || { kill "$node" 2>/dev/null || true; wait "$node" 2>/dev/null || true; }
 	[ -z "$chain" ] || { kill "$chain" 2>/dev/null || true; wait "$chain" 2>/dev/null || true; }
 	cleanup
@@ -115,6 +129,10 @@ stub_initcode=0x656104006000f36000526006601af3
 # to start if its synced block is ahead of the chain.
 snapshot_block=22
 
+# The binary that makes the data dir is the one that runs the node.
+init_bin=$bin
+[ "$target" != envelope-split ] || init_bin=$bee_bin
+
 mode_flags=(--node-mode ultra-light)
 if [ -n "$geth" ]; then
 	"$geth" --dev --dev.period 1 --datadir "$workdir/chain" --ipcdisable \
@@ -138,7 +156,7 @@ if [ -n "$geth" ]; then
 	wait_for 30 "the stub contract" stub_receipt
 	echo "stub contract: $stub"
 
-	"$bin" init --data-dir "$workdir/data" --password "$password" >/dev/null
+	"$init_bin" init --data-dir "$workdir/data" --password "$password" >/dev/null
 	contracts=$(go run ./test/conformance/devchain -rpc "http://$geth_addr" \
 		-data-dir "$workdir/data" -password "$password")
 	token=$(echo "$contracts" | sed -n 1p)
@@ -169,18 +187,37 @@ if [ -n "$geth" ]; then
 	)
 fi
 
-"$bin" start \
-	--data-dir "$workdir/data" --password "$password" \
-	"${mode_flags[@]}" --bootnode "" \
-	--api-addr "$bee_addr" --p2p-addr "$p2p_addr" \
-	--envelope-api-addr "$env_addr" \
-	--cors-allowed-origins "$cors_origin" \
-	--verbosity debug >"$log" 2>&1 &
-node=$!
+if [ "$target" = envelope-split ]; then
+	# Two processes: the bee node, which serves the chunk RPC on a socket,
+	# and the envelope, which calls it there.
+	socket=$workdir/chunk.sock
+	api_log=${API_LOG:-$workdir/envelope.log}
+	"$bee_bin" start \
+		--data-dir "$workdir/data" --password "$password" \
+		"${mode_flags[@]}" --bootnode "" \
+		--api-addr "$bee_addr" --p2p-addr "$p2p_addr" \
+		--chunk-socket "$socket" \
+		--cors-allowed-origins "$cors_origin" \
+		--verbosity debug >"$log" 2>&1 &
+	node=$!
+else
+	"$bin" start \
+		--data-dir "$workdir/data" --password "$password" \
+		"${mode_flags[@]}" --bootnode "" \
+		--api-addr "$bee_addr" --p2p-addr "$p2p_addr" \
+		--envelope-api-addr "$env_addr" \
+		--cors-allowed-origins "$cors_origin" \
+		--verbosity debug >"$log" 2>&1 &
+	node=$!
+fi
 
 echo "node log: $log"
+node_up() {
+	curl -sf "http://$bee_addr/readiness" >/dev/null || return 1
+	[ "$target" != envelope-split ] || [ -S "$socket" ]
+}
 for _ in $(seq 1 120); do
-	if curl -sf "http://$bee_addr/readiness" >/dev/null && curl -sf "http://$env_addr/health" >/dev/null; then
+	if node_up && { [ "$target" = envelope-split ] || curl -sf "http://$env_addr/health" >/dev/null; }; then
 		break
 	fi
 	if ! kill -0 "$node" 2>/dev/null; then
@@ -190,9 +227,24 @@ for _ in $(seq 1 120); do
 	fi
 	sleep 1
 done
-curl -sf "http://$env_addr/health" >/dev/null || {
+node_up || {
 	echo "node not ready after 120s:" >&2
 	tail -n 50 "$log" >&2
+	exit 1
+}
+
+if [ "$target" = envelope-split ]; then
+	"$bin" serve \
+		--chunk-socket "$socket" --api-addr "$bee_addr" \
+		--envelope-api-addr "$env_addr" \
+		--cors-allowed-origins "$cors_origin" \
+		--verbosity debug >"$api_log" 2>&1 &
+	api=$!
+	echo "envelope log: $api_log"
+fi
+envelope_up() { curl -sf "http://$env_addr/health" >/dev/null; }
+wait_for 30 "the envelope API" envelope_up || {
+	[ -z "$api" ] || tail -n 50 "$api_log" >&2
 	exit 1
 }
 
@@ -202,6 +254,7 @@ if [ -n "${HOLD:-}" ]; then
 	echo "  bee api:      http://$bee_addr"
 	echo "  envelope api: http://$env_addr"
 	echo "  node log:     $log"
+	[ -z "$api" ] || echo "  envelope log: $api_log"
 	if [ -n "$geth" ]; then
 		echo "  dev chain:    http://$geth_addr (log: $geth_log)"
 		echo "  bzz token:    $token"
@@ -214,6 +267,33 @@ fi
 
 echo "running the conformance suite against $target ($url)"
 BEE_API_URL=$url BEE_CORS_ALLOWED_ORIGIN=$cors_origin make test-conformance
+
+# The split run: the envelope serves only the routes that need the node's
+# chunk service, and forwards the rest to bee, which stamps what it gets. So
+# the log check asks only for those routes, in the envelope's own log, and
+# reports how many forwarded requests bee stamped instead of failing.
+if [ "$target" = envelope-split ]; then
+	if [ -n "$geth" ]; then
+		missing=0
+		for route in \
+			"GET /bytes/" "HEAD /bytes/" "GET /bzz/" "GET /feeds/" \
+			"GET /chunks/" "GET /soc/" "POST /chunks"; do
+			method=${route%% *}
+			path=${route#* }
+			if ! grep -aqE "\"msg\"=\"envelope api access\".*\"method\"=\"$method\" \"host\"=\"[^\"]*\" \"uri\"=\"(/v1)?$path" "$api_log"; then
+				echo "not served by the envelope: $route" >&2
+				missing=1
+			fi
+		done
+		if [ "$missing" -ne 0 ]; then
+			echo "the envelope forwarded routes it should serve itself (envelope log: $api_log)" >&2
+			exit 1
+		fi
+		echo "the envelope served its chunk routes itself"
+		echo "requests bee stamped for the envelope: $(grep -ac '"msg"="api stamping with the node key"' "$log" || true)"
+	fi
+	exit 0
+fi
 
 # The suite passes whether the envelope serves a route or forwards it to bee,
 # so check that the routes it serves in-process were served there. The

@@ -155,7 +155,7 @@ test-conformance: ## Run the conformance suite against BEE_API_URL (bee or the e
 	BEE_API_URL=$(BEE_API_URL) $(GO) test -tags conformance -count=1 -timeout $(TEST_TIMEOUT) -v ./test/conformance/...
 
 .PHONY: test-conformance-node
-test-conformance-node: binary ## Start an isolated node and run the suite against TARGET (bee or envelope).
+test-conformance-node: binary ## Start an isolated node and run the suite against TARGET (bee, envelope or envelope-split; the last needs BEE_BIN, default ../bee/dist/bee).
 	test/conformance/run.sh $(or $(TARGET),envelope)
 
 .PHONY: dev-node

@@ -31,6 +31,10 @@ const metricsNamespace = "envelope"
 // two can be compared.
 const transportInProcess = "in_process"
 
+// transportGRPC is the transport label of calls made over the chunk RPC, to
+// a node that runs as a separate process.
+const transportGRPC = "grpc"
+
 // metrics are the envelope's own metrics. The Server keeps one set for its
 // whole life, so the counts carry over when the node's router takes over.
 type metrics struct {
