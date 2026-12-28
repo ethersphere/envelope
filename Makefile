@@ -115,7 +115,7 @@ fuzz-regression:
 .PHONY: vet
 vet:
 	$(GO) vet ./...
-	$(GO) vet -tags conformance ./test/conformance/...
+	$(GO) vet -tags conformance ./test/...
 
 .PHONY: format
 format: formatter
@@ -157,6 +157,13 @@ test-conformance: ## Run the conformance suite against BEE_API_URL (bee or the e
 .PHONY: test-conformance-node
 test-conformance-node: binary ## Start an isolated node and run the suite against TARGET (bee, envelope or envelope-split; the last needs BEE_BIN, default ../bee/dist/bee).
 	test/conformance/run.sh $(or $(TARGET),envelope)
+
+BEE_BIN ?= ../bee/dist/bee
+
+.PHONY: test-two-process
+test-two-process: binary ## Test the start, stop and crash of bee (BEE_BIN) and the envelope as two processes.
+	@test -x "$(BEE_BIN)" || { echo "$(BEE_BIN) not found: run make binary in the bee repository first"; exit 1; }
+	BEE_BIN=$(abspath $(BEE_BIN)) ENVELOPE_BIN=$(abspath dist/$(BINARY)) $(GO) test -tags conformance -count=1 -timeout $(TEST_TIMEOUT) -v ./test/twoprocess/...
 
 .PHONY: dev-node
 dev-node: binary ## Start the conformance node (with GETH: dev chain, postage contract, funded account) and keep it up for manual tests.

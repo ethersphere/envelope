@@ -18,7 +18,16 @@ make test-conformance-node TARGET=bee        # builds, starts a node, runs the s
 make test-conformance-node TARGET=envelope   # the same against the envelope
 ```
 
-CI runs both, with a postage batch (below), and both must pass. Node and chain logs are uploaded as an artifact when a run fails.
+With the envelope as its own process, next to a bee node that serves the chunk RPC (`BEE_BIN`, default `../bee/dist/bee`; run `make binary` in the bee repository first):
+
+```sh
+make test-conformance-node TARGET=envelope-split   # the suite against the envelope of the pair
+make test-two-process                              # start and stop order, bee killed (also under load), and node errors as bee answers them
+```
+
+`make test-two-process` runs [test/twoprocess](../twoprocess), which starts its own pairs on free ports, without peers or a chain. CI doesn't run either of the two yet.
+
+CI runs `bee` and `envelope`, with a postage batch (below), and both must pass. Node and chain logs are uploaded as an artifact when a run fails.
 
 - **Served in-process:** the suite passes whether the envelope serves a route itself or forwards it to bee, so after the suite against the envelope (with `GETH`) the script checks the node log. Each route the envelope serves in-process (`/bytes`, `/bzz` reads and writes, `POST /feeds`, `GET /feeds`, `/chunks` and its stream, `POST /soc`, `/stamps` and `/batches` reads and writes, `POST /envelope`, `/tags`, `/stewardship`, `/pins`, `POST /pss/send`) must be in the envelope's access log (`"envelope api access"`) at least once; the envelope logs only the requests it serves itself. The run fails if one is missing. Some requests to those routes are still forwarded on purpose (variants the envelope leaves to bee), so bee's access log is not checked. But none of them may be stamped by bee: every route that stamps is served by the envelope, so the run also fails if bee's API logged `"api stamping with the node key"`, which it does once for each request it stamps with the node's key. The envelope also refuses to start on a node that lacks a bee seam it serves from (`Chunks`, `Overlay`, `Stabilized`, `Stamping`, `Uploads`, `Pinning`, `Stewardship`, `AccessControl`), instead of quietly forwarding those routes.
 
