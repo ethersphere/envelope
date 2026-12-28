@@ -8,14 +8,20 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	beeChunkRPC "github.com/ethersphere/bee/v2/pkg/chunkrpc"
 	"github.com/ethersphere/bee/v2/pkg/node"
+	"github.com/ethersphere/bee/v2/pkg/postage"
+	"github.com/ethersphere/bee/v2/pkg/pusher"
 	"github.com/ethersphere/bee/v2/pkg/storage"
 	"github.com/ethersphere/bee/v2/pkg/swarm"
+	"github.com/ethersphere/bee/v2/pkg/topology"
 	"github.com/ethersphere/envelope/internal/chunkrpc"
 )
 
@@ -24,6 +30,7 @@ type nodeChunks struct {
 	chunk   swarm.Chunk
 	getErr  error
 	receipt *node.UploadReceipt
+	putErr  error
 	put     struct {
 		addr        swarm.Address
 		data, stamp []byte
@@ -36,30 +43,37 @@ func (n *nodeChunks) Get(context.Context, swarm.Address) (swarm.Chunk, error) {
 
 func (n *nodeChunks) Put(_ context.Context, addr swarm.Address, data, stamp []byte) (*node.UploadReceipt, error) {
 	n.put.addr, n.put.data, n.put.stamp = addr, data, stamp
-	return n.receipt, nil
+	return n.receipt, n.putErr
 }
 
 // pair serves chunks with bee's chunk RPC server on a socket and returns a
 // client of it and the function that stops the server.
 func pair(t *testing.T, chunks node.Chunks) (*chunkrpc.Client, func()) {
 	t.Helper()
+	client, _, stop := pairOn(t, chunks)
+	return client, stop
+}
+
+// pairOn is pair, and returns the socket too.
+func pairOn(t *testing.T, chunks node.Chunks) (client *chunkrpc.Client, socket string, stop func()) {
+	t.Helper()
 	dir, err := os.MkdirTemp("", "crpc")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	socket := filepath.Join(dir, "chunk.sock")
-	stop, err := beeChunkRPC.Serve(chunks, socket)
+	socket = filepath.Join(dir, "chunk.sock")
+	stop, err = beeChunkRPC.Serve(chunks, socket)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(stop)
-	client, err := chunkrpc.Dial(socket)
+	client, err = chunkrpc.Dial(socket)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = client.Close() })
-	return client, stop
+	return client, socket, stop
 }
 
 func chunkError(t *testing.T, err error) *node.ChunkError {
@@ -89,22 +103,98 @@ func TestGetRoundTrip(t *testing.T) {
 	}
 }
 
-// TestGetErrorKeepsTheCodeOnly checks that a node error arrives with its
-// code and message, and without the bee error behind it: the contract
-// carries no more than that.
-func TestGetErrorKeepsTheCodeOnly(t *testing.T) {
+// TestErrorsKeepTheirCause checks that a node error arrives with its code and
+// message, and is the same bee errors on both sides of the socket, as the
+// handlers check for them, and no other.
+func TestErrorsKeepTheirCause(t *testing.T) {
+	t.Parallel()
+
+	known := []error{
+		node.ErrChunkInvalidAddress, node.ErrChunkInvalidData, node.ErrPostageNotSynced,
+		postage.ErrStampInvalid, postage.ErrOwnerMismatch, postage.ErrBucketMismatch, postage.ErrInvalidIndex,
+		postage.ErrNotUsable, postage.ErrChainDisabled, storage.ErrNotFound, topology.ErrNotFound, pusher.ErrCouldNotSync,
+	}
+	tests := []struct {
+		name string
+		code node.ChunkErrorCode
+		err  error
+	}{
+		{"missing chunk", node.ChunkErrorNotFound, storage.ErrNotFound},
+		{"no peer", node.ChunkErrorUnavailable, topology.ErrNotFound},
+		{"could not sync", node.ChunkErrorUnavailable, pusher.ErrCouldNotSync},
+		{"unknown batch while syncing", node.ChunkErrorUnavailable, fmt.Errorf("%w: %w", node.ErrPostageNotSynced, storage.ErrNotFound)},
+		{"new batch while syncing", node.ChunkErrorUnavailable, fmt.Errorf("%w: %w", node.ErrPostageNotSynced, postage.ErrNotUsable)},
+		{"address", node.ChunkErrorInvalid, node.ErrChunkInvalidAddress},
+		{"data", node.ChunkErrorInvalid, node.ErrChunkInvalidData},
+		{"stamp", node.ChunkErrorInvalid, postage.ErrStampInvalid},
+		{"owner", node.ChunkErrorInvalid, postage.ErrOwnerMismatch},
+		{"bucket", node.ChunkErrorInvalid, postage.ErrBucketMismatch},
+		{"index", node.ChunkErrorInvalid, postage.ErrInvalidIndex},
+		{"unknown batch", node.ChunkErrorInvalid, storage.ErrNotFound},
+		{"unusable batch", node.ChunkErrorInvalid, postage.ErrNotUsable},
+		{"no chain", node.ChunkErrorInvalid, postage.ErrChainDisabled},
+		{"no reason", node.ChunkErrorInvalid, errors.New("a stamp of no kind")},
+		{"internal", node.ChunkErrorInternal, errors.New("disk on fire")},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			addr := swarm.RandAddress(t)
+			sent := &node.ChunkError{Address: addr, Code: tc.code, Err: fmt.Errorf("node: %w", tc.err)}
+			client, _ := pair(t, &nodeChunks{getErr: sent, putErr: sent})
+
+			_, getErr := client.Get(t.Context(), addr)
+			_, putErr := client.Put(t.Context(), addr, []byte{1}, []byte{2})
+			for op, err := range map[string]error{"Get": getErr, "Put": putErr} {
+				chErr := chunkError(t, err)
+				if chErr.Code != tc.code || !chErr.Address.Equal(addr) || !strings.Contains(err.Error(), tc.err.Error()) {
+					t.Errorf("%s: got %v, want code %v for %s with the node's message", op, err, tc.code, addr)
+				}
+				for _, k := range known {
+					if got, want := errors.Is(err, k), errors.Is(sent, k); got != want {
+						t.Errorf("%s: is %q: %v, want %v as in the node", op, k, got, want)
+					}
+				}
+			}
+		})
+	}
+}
+
+// TestReconnectsSoon checks that the client reaches a node that is back after
+// an outage within the longest delay between two tries, however long the
+// outage was.
+func TestReconnectsSoon(t *testing.T) {
 	t.Parallel()
 
 	addr := swarm.RandAddress(t)
-	client, _ := pair(t, &nodeChunks{getErr: &node.ChunkError{Address: addr, Code: node.ChunkErrorNotFound, Err: storage.ErrNotFound}})
+	chunks := &nodeChunks{chunk: swarm.NewChunk(addr, []byte{1})}
+	client, socket, stop := pairOn(t, chunks)
+	stop()
 
-	_, err := client.Get(t.Context(), addr)
-	chErr := chunkError(t, err)
-	if chErr.Code != node.ChunkErrorNotFound || !chErr.Address.Equal(addr) {
-		t.Fatalf("got %v, want NOT_FOUND for %s", err, addr)
+	// Long enough for gRPC's default delays to pass five seconds.
+	for end := time.Now().Add(8 * time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+		if _, err := client.Get(t.Context(), addr); err == nil {
+			t.Fatal("got a chunk from a stopped node")
+		}
 	}
-	if errors.Is(err, storage.ErrNotFound) {
-		t.Fatal("the client rebuilt the node's storage.ErrNotFound")
+	stop, err := beeChunkRPC.Serve(chunks, socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(stop)
+
+	const limit = 3 * time.Second
+	back := time.Now()
+	for {
+		_, err := client.Get(t.Context(), addr)
+		if err == nil {
+			return
+		}
+		if time.Since(back) > limit {
+			t.Fatalf("not connected %s after the node was back: %v", limit, err)
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 }
 
