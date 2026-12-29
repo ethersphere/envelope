@@ -83,7 +83,7 @@ func (f *fakeNode) times(ch swarm.Chunk) []time.Duration {
 
 func openStore(t *testing.T) *uploadstore.Store {
 	t.Helper()
-	s, err := uploadstore.Open("")
+	s, err := uploadstore.Open("", 1)
 	if err != nil {
 		t.Fatal(err)
 	}

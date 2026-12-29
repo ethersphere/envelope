@@ -92,6 +92,8 @@ var _ node.Uploads = (*Store)(nil)
 // Store is the upload store. It is safe for concurrent use.
 type Store struct {
 	db *leveldb.DB
+	// firstTag is the lowest ID a new tag gets.
+	firstTag uint64
 	// mu is held by every change, since each one reads what it updates.
 	mu sync.Mutex
 	// ready has a value once an upload was done since it was last read.
@@ -99,13 +101,14 @@ type Store struct {
 }
 
 // Open opens the store in the directory path, in memory if path is empty,
-// and drops the uploads that had not ended when it was last closed.
-func Open(path string) (*Store, error) {
+// and drops the uploads that had not ended when it was last closed. New tags
+// get IDs from firstTag up, so that they can be told from another store's.
+func Open(path string, firstTag uint64) (*Store, error) {
 	db, err := openDB(path)
 	if err != nil {
 		return nil, fmt.Errorf("open upload store: %w", err)
 	}
-	s := &Store{db: db, ready: make(chan struct{}, 1)}
+	s := &Store{db: db, firstTag: firstTag, ready: make(chan struct{}, 1)}
 	if err := s.checkVersion(); err != nil {
 		return nil, errors.Join(fmt.Errorf("open upload store: %w", err), db.Close())
 	}
@@ -189,7 +192,7 @@ func (s *Store) NewSession() (storer.SessionInfo, error) {
 	if err != nil {
 		return storer.SessionInfo{}, fmt.Errorf("new tag: %w", err)
 	}
-	tag := storer.SessionInfo{TagID: last + 1, StartedAt: time.Now().UnixNano()}
+	tag := storer.SessionInfo{TagID: max(last+1, s.firstTag), StartedAt: time.Now().UnixNano()}
 	b := new(leveldb.Batch)
 	b.Put([]byte(keyNextTag), be(tag.TagID))
 	b.Put(tagKey(tag.TagID), encodeTag(tag))

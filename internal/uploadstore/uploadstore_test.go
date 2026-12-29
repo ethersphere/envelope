@@ -27,7 +27,7 @@ import (
 
 func open(t *testing.T, path string) *uploadstore.Store {
 	t.Helper()
-	s, err := uploadstore.Open(path)
+	s, err := uploadstore.Open(path, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -635,7 +635,7 @@ func TestReopen(t *testing.T) {
 	if err := db.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if s, err := uploadstore.Open(path); err == nil {
+	if s, err := uploadstore.Open(path, 1); err == nil {
 		_ = s.Close()
 		t.Error("open a store of an unknown version: no error")
 	}
@@ -773,7 +773,7 @@ func TestConcurrent(t *testing.T) {
 }
 
 func BenchmarkPut(b *testing.B) {
-	s, err := uploadstore.Open(b.TempDir())
+	s, err := uploadstore.Open(b.TempDir(), 1)
 	if err != nil {
 		b.Fatal(err)
 	}
@@ -796,5 +796,27 @@ func BenchmarkPut(b *testing.B) {
 	}
 	if err := u.Done(swarm.ZeroAddress); err != nil {
 		b.Fatal(err)
+	}
+}
+
+func TestFirstTag(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "uploads")
+	for _, o := range []struct{ first, want uint64 }{
+		{0, 1}, // IDs are never 0
+		{100, 100},
+		{100, 101},
+		{50, 102}, // never one given out before
+	} {
+		s, err := uploadstore.Open(path, o.first)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if id := newTag(t, s); id != o.want {
+			t.Errorf("first tag %d: have tag %d, want %d", o.first, id, o.want)
+		}
+		if err := s.Close(); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
