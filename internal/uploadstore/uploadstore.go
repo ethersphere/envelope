@@ -94,6 +94,8 @@ type Store struct {
 	db *leveldb.DB
 	// mu is held by every change, since each one reads what it updates.
 	mu sync.Mutex
+	// ready has a value once an upload was done since it was last read.
+	ready chan struct{}
 }
 
 // Open opens the store in the directory path, in memory if path is empty,
@@ -103,7 +105,7 @@ func Open(path string) (*Store, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open upload store: %w", err)
 	}
-	s := &Store{db: db}
+	s := &Store{db: db, ready: make(chan struct{}, 1)}
 	if err := s.checkVersion(); err != nil {
 		return nil, errors.Join(fmt.Errorf("open upload store: %w", err), db.Close())
 	}
@@ -339,6 +341,14 @@ type PendingChunk struct {
 	key   []byte
 }
 
+// ID identifies the stored chunk: no other one in the store has or had it.
+func (p PendingChunk) ID() string { return string(p.key) }
+
+// Ready returns the channel that signals that uploads were done, so there
+// may be new pending chunks. It is for one reader: a signal is read once, and
+// stands for every upload done since the last one.
+func (s *Store) Ready() <-chan struct{} { return s.ready }
+
 // IteratePending calls fn with each chunk of the uploads that are done and
 // not reported yet, oldest upload first, until fn returns true or an error.
 // fn may block and may call Report. Chunks of uploads that end while it runs
@@ -413,6 +423,16 @@ func (s *Store) pendingKeys(r *util.Range) ([][]byte, error) {
 		ok = it.Next()
 	}
 	return keys, it.Error()
+}
+
+// IsPending reports whether the chunk still waits: it does not once a final
+// state was reported for it.
+func (s *Store) IsPending(p PendingChunk) (bool, error) {
+	has, err := s.db.Has(p.key, nil)
+	if err != nil {
+		return false, fmt.Errorf("look up chunk %s: %w", p.Chunk.Address(), err)
+	}
+	return has, nil
 }
 
 // Report records what became of a pending chunk: it updates the counts of
@@ -572,6 +592,10 @@ func (u *session) Done(addr swarm.Address) error {
 		return fmt.Errorf("end upload: %w", err)
 	}
 	u.done = true
+	select {
+	case s.ready <- struct{}{}:
+	default: // already signaled
+	}
 	return nil
 }
 

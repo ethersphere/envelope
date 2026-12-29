@@ -367,6 +367,33 @@ func TestPending(t *testing.T) {
 	})
 }
 
+func TestReady(t *testing.T) {
+	t.Parallel()
+	s := newStore(t)
+	want := func(ready bool, when string) {
+		t.Helper()
+		select {
+		case <-s.Ready():
+			if !ready {
+				t.Errorf("signal %s", when)
+			}
+		default:
+			if ready {
+				t.Errorf("no signal %s", when)
+			}
+		}
+	}
+	id := newTag(t, s)
+	a, b, dropped := start(t, s, id), start(t, s, id), start(t, s, id)
+	put(t, a, chunktesting.GenerateTestRandomChunk())
+	cleanup(t, dropped)
+	want(false, "before an upload is done")
+	done(t, a, swarm.ZeroAddress)
+	done(t, b, swarm.ZeroAddress)
+	want(true, "after uploads are done")
+	want(false, "the second time")
+}
+
 func TestReport(t *testing.T) {
 	t.Parallel()
 	s := newStore(t)
@@ -383,9 +410,17 @@ func TestReport(t *testing.T) {
 		}
 	}
 	all := pending(t, s)
+	isPending := func(want bool) {
+		t.Helper()
+		if have, err := s.IsPending(all[0]); err != nil || have != want {
+			t.Errorf("is pending: have %v and error %v, want %v", have, err, want)
+		}
+	}
 	report(all[0], storage.ChunkSent)
 	wantPending(t, s, chunks...) // sent is not the end of it
+	isPending(true)
 	report(all[0], storage.ChunkSynced)
+	isPending(false)
 	report(all[0], storage.ChunkSynced) // again: ignored
 	report(all[1], storage.ChunkStored)
 	report(all[2], storage.ChunkCouldNotSync)

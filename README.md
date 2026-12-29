@@ -150,6 +150,7 @@ bee's exclusions. Its dependencies still have to be added to `go.mod`.
 | `internal/envapi` | the envelope's HTTP API: proxy to bee and in-process routes |
 | `internal/stamping` | opens the node's stamping state (stamper store and stamp issuers) for bee and the envelope |
 | `internal/uploadstore` | the envelope's own store for deferred uploads and their tags; not used yet, deferred uploads still go to the node's store |
+| `internal/uploadqueue` | hands the chunks of `internal/uploadstore` to the node (`Chunks.Put`), which pushes them; not used yet |
 | `pkg/jsonhttp` | bee's JSON HTTP helpers, copied so the envelope API no longer imports bee's `pkg/jsonhttp` |
 | `pkg/file`, `pkg/manifest`, `pkg/feeds`, `pkg/replicas`, `pkg/traversal`, `pkg/pss`, `pkg/bigint`, `pkg/resolver`, `pkg/log/httpaccess`, `pkg/encryption/store`, `pkg/encryption/elgamal` | bee envelope-layer packages, copied so the envelope API uses its own copies |
 | `docs` | how to run and test |
