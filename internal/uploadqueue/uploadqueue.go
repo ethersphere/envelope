@@ -9,7 +9,7 @@
 // It runs no network protocol: the node pushes the chunk (pushsync), checks
 // the storer's receipt, or keeps the chunk itself, all behind node.Chunks.Put.
 // The queue only decides when to hand over a chunk and, from the error, to
-// try again later or to give up. Nothing uses it yet.
+// try again later or to give up.
 package uploadqueue
 
 import (

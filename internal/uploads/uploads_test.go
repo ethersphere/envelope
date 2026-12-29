@@ -99,7 +99,7 @@ func newStores(t *testing.T) stores {
 	})
 	db := newBee(t)
 	pins := &pinning{DB: db}
-	return stores{Uploads: uploads.New(own, db, pins), own: own, bee: db, pins: pins}
+	return stores{Uploads: uploads.New(uploads.Options{Own: own, Node: db, Pins: pins}), own: own, bee: db, pins: pins}
 }
 
 func newTag(t *testing.T, s node.Uploads) uint64 {
@@ -241,6 +241,24 @@ func TestTags(t *testing.T) {
 	if _, err := s.Upload(ctx, false, 0); err == nil {
 		t.Error("upload without a tag: no error")
 	}
+}
+
+// TestNewTagsInNode checks that the envelope's store takes no new tags then,
+// while the ones it has stay usable.
+func TestNewTagsInNode(t *testing.T) {
+	t.Parallel()
+	s := newStores(t)
+	tag := newTag(t, s)
+	s.Uploads = uploads.New(uploads.Options{Own: s.own, Node: s.bee, Pins: s.pins, NewTagsInNode: true})
+	if id := newTag(t, s); id != 1 {
+		t.Fatalf("have tag %d, want 1, the node's first", id)
+	}
+	ch := chunktesting.GenerateTestRandomChunk()
+	u := start(t, s, false, tag)
+	put(t, u, ch)
+	check(t, u.Done(ch.Address()))
+	wantSplit(t, s, tag, 1)
+	wantPending(t, s, 1)
 }
 
 // TestListTags compares every page with a list of all tags.

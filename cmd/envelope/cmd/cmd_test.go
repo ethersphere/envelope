@@ -71,6 +71,32 @@ func TestPrintConfigEnvelopeAddr(t *testing.T) {
 	}
 }
 
+// TestPrintConfigUploadStore checks the option for the envelope's own upload
+// store: off by default, and read from the environment.
+func TestPrintConfigUploadStore(t *testing.T) {
+	for _, want := range []string{"false", "true"} {
+		if want == "true" {
+			t.Setenv("BEE_ENVELOPE_UPLOAD_STORE", want)
+		}
+		var out bytes.Buffer
+		c, err := cmd.NewCommand(
+			beecmd.WithHomeDir(t.TempDir()),
+			beecmd.WithArgs("printconfig"),
+			beecmd.WithOutput(&out),
+			beecmd.WithErrorOutput(&out),
+		)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := c.Execute(); err != nil {
+			t.Fatalf("printconfig: %v\n%s", err, out.String())
+		}
+		if line := "envelope-upload-store: " + want + "\n"; !strings.Contains(out.String(), line) && !strings.Contains(out.String(), "envelope-upload-store: \""+want+"\"\n") {
+			t.Fatalf("printconfig output lacks %q:\n%s", line, out.String())
+		}
+	}
+}
+
 // TestEnvelopeInfo checks that envelope-info names the envelope build and the
 // embedded bee version.
 func TestEnvelopeInfo(t *testing.T) {

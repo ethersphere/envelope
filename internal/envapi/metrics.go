@@ -80,6 +80,16 @@ func newMetrics() *metrics {
 	return m
 }
 
+// register adds metrics of the envelope's own parts.
+func (m *metrics) register(cs ...prometheus.Collector) error {
+	for _, c := range cs {
+		if err := m.registry.Register(c); err != nil {
+			return fmt.Errorf("register metrics: %w", err)
+		}
+	}
+	return nil
+}
+
 // handler serves bee's metrics and the envelope's together, in the format
 // the scraper asks for, so one scrape of /metrics gets both: the envelope
 // runs bee in the same process, and the namespaces (bee_, envelope_) keep

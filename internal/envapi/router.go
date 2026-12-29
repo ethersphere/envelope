@@ -172,7 +172,7 @@ func (api *Api) newRouter() http.Handler {
 	// Chunk read: GET /chunks/{address} for a plain hex address is served
 	// in-process from the node's netstore. Everything else on this pattern
 	// goes to bee, which already handles it: HEAD (bee's local-only existence
-	// check), CIDs and ENS names, invalid addresses, and
+	// check) unless the chunk waits in the envelope's own upload store, CIDs and ENS names, invalid addresses, and
 	// requests that use ACT or Swarm-Cache.
 	// Chunk stream: a GET /chunks/stream websocket upgrade is served
 	// in-process (chunk_stream.go): downloads from the node's netstore,
@@ -192,7 +192,12 @@ func (api *Api) newRouter() http.Handler {
 	}))
 
 	chunkGet := own(api.chunkGetHandler)
+	chunkHead := own(func(w http.ResponseWriter, _ *http.Request) { jsonhttp.OK(w, nil) })
 	handleAPI("GET /chunks/{address}", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if api.headWaiting(r) {
+			chunkHead.ServeHTTP(w, r)
+			return
+		}
 		if api.chunks == nil || !servedInProcess(r) {
 			proxy.ServeHTTP(w, r)
 			return
@@ -709,9 +714,19 @@ func (api *Api) inProcessUpload(r *http.Request) (chunkUpload, bool) {
 // exactly one of a valid serialized stamp in Swarm-Postage-Stamp or a batch ID
 // in Swarm-Postage-Batch-Id, the latter only when the node's stamping state is
 // available. It returns an upload with stamp or batchID set.
+//
+// With both, bee uses the stamp and only parses the batch ID. The envelope
+// does the same if it has its own upload store, whose tags bee doesn't know;
+// otherwise it leaves the request to bee.
 func (api *Api) uploadStamp(r *http.Request) (chunkUpload, bool) {
 	_, hasBatch := r.Header[SwarmPostageBatchIdHeader]
 	_, hasStamp := r.Header[SwarmPostageStampHeader]
+	if hasStamp && hasBatch && api.ownStore != nil {
+		if _, err := hex.DecodeString(r.Header.Get(SwarmPostageBatchIdHeader)); err != nil {
+			return chunkUpload{}, false
+		}
+		hasBatch = false
+	}
 	switch {
 	case hasStamp && !hasBatch:
 		stamp, err := hex.DecodeString(r.Header.Get(SwarmPostageStampHeader))

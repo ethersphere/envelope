@@ -29,6 +29,8 @@ import (
 	"github.com/ethersphere/bee/v2/pkg/node"
 	"github.com/ethersphere/bee/v2/pkg/storage"
 	"github.com/ethersphere/bee/v2/pkg/swarm"
+	"github.com/ethersphere/envelope/internal/uploads"
+	"github.com/ethersphere/envelope/internal/uploadstore"
 	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
 )
@@ -71,9 +73,12 @@ type Api struct {
 	// stamping is the node's stamping state, for uploads the envelope stamps
 	// itself; nil when no node.
 	stamping *node.Stamping
-	// uploads is the node's upload store and tags, for deferred and pinned
-	// uploads; nil when no node.
+	// uploads is the upload store and tags, for deferred and pinned uploads:
+	// the node's or, if the envelope has its own, the two joined; nil when
+	// no node.
 	uploads node.Uploads
+	// ownStore is the envelope's own upload store; nil when it has none.
+	ownStore *uploadstore.Store
 	// pins is the node's pin store, for the pin API; nil when no node.
 	pins node.Pinning
 	// cache puts chunks in the node's cache: the chunks that reads recover
@@ -112,6 +117,7 @@ type Api struct {
 // Flags registers the envelope's flags onto bee's start command.
 func Flags(fs *pflag.FlagSet) {
 	fs.String(optionEnvelopeAPIAddr, defaultEnvelopeAPIAddr, "envelope API listen address (e.g. 0.0.0.0:1733 for all interfaces)")
+	fs.Bool(optionEnvelopeUploadStore, false, "keep new deferred uploads in the envelope's own store, in the data directory, instead of the node's")
 }
 
 // Server is the envelope's HTTP API. Its PreStart, Start and Stop are bee's
@@ -124,6 +130,9 @@ type Server struct {
 	streams *streamSet
 	// resolver is closed by Stop, once no request uses it; nil when no node.
 	resolver io.Closer
+	// uploads is the envelope's own upload store and queue, closed by Stop
+	// once no request uses them; nil when it has none.
+	uploads *ownUploads
 	// router serves the requests: until the node is up, one that forwards
 	// everything to bee; then the full one (use).
 	router atomic.Pointer[http.Handler]
@@ -177,7 +186,8 @@ func (s *Server) Start(ctx context.Context, b *node.Bee, cfg *viper.Viper) error
 // closes the stamp gate, so no stamp is issued once it returns. Requests
 // still running then have their connection closed, which also cancels their
 // context, and Stop waits up to the timeout again for their handlers to
-// return. Calls after the first return its result.
+// return. Last, it stops the envelope's own upload queue, which uses the node,
+// and closes its store. Calls after the first return its result.
 func (s *Server) Stop() error {
 	s.mu.Lock()
 	srv := s.srv
@@ -198,7 +208,7 @@ func (s *Server) stop(srv *http.Server) error {
 	// The router in use can't change now (stopped is set): its stamp gate
 	// and chunk streams are the ones to close.
 	s.mu.Lock()
-	gate, streams := s.gate, s.streams
+	gate, streams, uploads := s.gate, s.streams, s.uploads
 	s.mu.Unlock()
 	// The server's shutdown doesn't wait for hijacked connections: end the
 	// chunk streams first, with bee's close frame.
@@ -209,7 +219,7 @@ func (s *Server) stop(srv *http.Server) error {
 	gate.close()
 	if err == nil {
 		s.closeResolver()
-		return nil
+		return closeUploads(uploads)
 	}
 
 	// Requests are still running: end them. They can issue no stamp now.
@@ -219,10 +229,18 @@ func (s *Server) stop(srv *http.Server) error {
 		time.Sleep(10 * time.Millisecond)
 	}
 	s.closeResolver()
+	closeErr := closeUploads(uploads)
 	if n := s.running.Load(); n > 0 {
-		return fmt.Errorf("envelope api shutdown: %w: %d requests still running", err, n)
+		return errors.Join(fmt.Errorf("envelope api shutdown: %w: %d requests still running", err, n), closeErr)
 	}
-	return fmt.Errorf("envelope api shutdown: %w", err)
+	return errors.Join(fmt.Errorf("envelope api shutdown: %w", err), closeErr)
+}
+
+func closeUploads(u *ownUploads) error {
+	if err := u.close(); err != nil {
+		return fmt.Errorf("envelope api shutdown: close upload store: %w", err)
+	}
+	return nil
 }
 
 // closeResolver closes the name resolver's ENS connections. A request still
@@ -297,7 +315,7 @@ func (s *Server) listen(ctx context.Context, cfg *viper.Viper) (string, error) {
 	s.beeURL = beeURL
 	s.mu.Unlock()
 	// No node yet: every route the envelope serves goes to bee.
-	s.use(s.newAPI(cfg))
+	s.use(s.newAPI(cfg), nil)
 
 	// Also stop when ctx ends, for runs that stop without Stop, and for a
 	// node that is never built, whose pre-node-shutdown hook doesn't run.
@@ -363,16 +381,35 @@ func (s *Server) serveNode(b *node.Bee, cfg *viper.Viper) error {
 	s.mu.Lock()
 	s.resolver = resolver
 	s.mu.Unlock()
-	if s.use(api) {
-		api.logger.Info("envelope api serving the node")
+
+	own, err := openOwnUploads(b, chunks, cfg, api.logger)
+	if err != nil {
+		return err
 	}
+	if own != nil {
+		if err := api.metrics.register(own.queue.Metrics()...); err != nil {
+			return errors.Join(err, own.close())
+		}
+		api.ownStore = own.store
+		api.chunks = waitingFirst{Chunks: api.chunks, store: own.store, logger: api.logger}
+		api.uploads = uploads.New(uploads.Options{
+			Own:           own.store,
+			Node:          b.Uploads,
+			Pins:          b.Pinning,
+			NewTagsInNode: !cfg.GetBool(optionEnvelopeUploadStore),
+		})
+	}
+	if !s.use(api, own) {
+		return own.close()
+	}
+	api.logger.Info("envelope api serving the node", "own_upload_store", own != nil)
 	return nil
 }
 
-// use makes api's router the one that serves the port, with its stamp gate
-// and chunk streams the ones Stop closes. It reports false, and changes
+// use makes api's router the one that serves the port, with its stamp gate,
+// chunk streams and own uploads, if any, the ones Stop closes. It reports false, and changes
 // nothing, once Stop has run.
-func (s *Server) use(api *Api) bool {
+func (s *Server) use(api *Api, own *ownUploads) bool {
 	router := api.newRouter()
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -381,6 +418,7 @@ func (s *Server) use(api *Api) bool {
 	}
 	s.gate = api.gate
 	s.streams = api.streams
+	s.uploads = own
 	s.router.Store(&router)
 	return true
 }

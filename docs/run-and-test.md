@@ -40,6 +40,20 @@ Checked against envelope `main` @ `15e4b4a` (2026-12-15), plus the deferred `POS
 
 The idea: clients move to the envelope port now, and endpoints then move from "forwarded to bee" to "served by the envelope" one at a time, without clients noticing.
 
+## The envelope's own upload store
+
+Off by default: deferred and pinned uploads go into the node's upload store and the node's pusher sends them. With `--envelope-upload-store`:
+
+- New uploads and tags go into the envelope's own store, `envelope-uploads` in the data directory (in memory if the node has none). The envelope hands the chunks to the node (`node.Chunks`, `Put`), up to 128 at a time; the node pushes them, so no network protocol moves to the envelope. Chunks still waiting when the node stops are sent after the next start.
+- The envelope's tags start at 1000000001. Tags made in the node's store stay usable, and `GET /tags` lists both.
+- A pinned upload also puts its chunks in a pin collection of the node.
+- Reads through the envelope look for a chunk in this store first, `HEAD /chunks/{address}` included.
+- `envelope_upload_queue_puts_total` on `/metrics` counts the chunks handed over, by result.
+
+Turning it off again sends new uploads to the node's store. A store left in the data directory is still opened, its waiting chunks are sent and its tags stay usable.
+
+What bee serves itself can't see chunks that still wait in this store, nor its tags: bee's own port, and requests the envelope leaves to bee, such as `Swarm-Cache: false` downloads, `GET /chunks` with ACT headers, `GET /feeds` and `<cid>.swarm.localhost`. They find the content once it is on the network.
+
 ## 1. Get the code
 
 The envelope's `go.mod` has `replace github.com/ethersphere/bee/v2 => ../bee`, so bee must sit next to the envelope, at the commit in the envelope's `BEE_COMMIT` file (on the `cli-embedding-poc` branch). Run the commands below from the folder that holds both clones.

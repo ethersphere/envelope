@@ -77,13 +77,19 @@ embeds.
 
 The same as bee's: flags, then `BEE_*` environment variables, then the YAML
 config file (`--config`, default `$HOME/.bee.yaml`), then defaults. The
-envelope's own option follows the same rules:
+envelope's own options follow the same rules:
 
 | Flag | Environment | YAML key | Default |
 |---|---|---|---|
 | `--envelope-api-addr` | `BEE_ENVELOPE_API_ADDR` | `envelope-api-addr` | `127.0.0.1:1733` |
+| `--envelope-upload-store` | `BEE_ENVELOPE_UPLOAD_STORE` | `envelope-upload-store` | `false` |
 
-`printconfig` lists it with bee's options.
+`printconfig` lists them with bee's options.
+
+With `--envelope-upload-store`, new deferred and pinned uploads wait in the
+envelope's own store (`envelope-uploads` in the data directory) instead of the
+node's, and the envelope hands their chunks to the node, which pushes them.
+See [docs/run-and-test.md](docs/run-and-test.md#the-envelopes-own-upload-store).
 
 bee's own API (`--api-addr`, default `127.0.0.1:1633`) keeps running; the
 envelope forwards the routes it does not serve itself to it. Keep it on
@@ -149,9 +155,9 @@ bee's exclusions. Its dependencies still have to be added to `go.mod`.
 | `cmd/envelope` | `main` and the `cmd` package that builds the command line on top of bee's |
 | `internal/envapi` | the envelope's HTTP API: proxy to bee and in-process routes |
 | `internal/stamping` | opens the node's stamping state (stamper store and stamp issuers) for bee and the envelope |
-| `internal/uploadstore` | the envelope's own store for deferred uploads and their tags; not used yet, deferred uploads still go to the node's store |
-| `internal/uploadqueue` | hands the chunks of `internal/uploadstore` to the node (`Chunks.Put`), which pushes them; not used yet |
-| `internal/uploads` | the envelope's and the node's upload stores as one: new uploads go to the envelope's, tags of the node's stay usable; not used yet |
+| `internal/uploadstore` | the envelope's own store for deferred uploads and their tags (`--envelope-upload-store`) |
+| `internal/uploadqueue` | hands the chunks of `internal/uploadstore` to the node (`Chunks.Put`), which pushes them |
+| `internal/uploads` | the envelope's and the node's upload stores as one: new uploads go to the envelope's, tags of the node's stay usable |
 | `pkg/jsonhttp` | bee's JSON HTTP helpers, copied so the envelope API no longer imports bee's `pkg/jsonhttp` |
 | `pkg/file`, `pkg/manifest`, `pkg/feeds`, `pkg/replicas`, `pkg/traversal`, `pkg/pss`, `pkg/bigint`, `pkg/resolver`, `pkg/log/httpaccess`, `pkg/encryption/store`, `pkg/encryption/elgamal` | bee envelope-layer packages, copied so the envelope API uses its own copies |
 | `docs` | how to run and test |

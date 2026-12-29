@@ -22,6 +22,13 @@ None of these changes what a client has to do: bee-js and bee-dashboard turn eve
 | D3 | `PUT /stewardship` | Every re-upload | Puts the re-uploaded chunks in the node's cache | Reads the chunks it pushes without caching them | The node's `Get` always caches (the SWIP leaves caching control for later) | No test |
 | D10 | `GET /pins/check` (all pins) | A check of every pin runs through bee's port | A check through the envelope's port can still run (429 only for a second one on the same port) | 429 for a second one | Each port keeps its own guard; bee's guard is inside bee's API, out of the envelope's reach. Goes away when bee's user API is turned off | `TestPinCheckAllOnce` (the envelope's guard) |
 
+With `--envelope-upload-store` only (off by default):
+
+| # | Route | Case | Envelope | Bee | Why | Pinned by |
+|---|---|---|---|---|---|---|
+| D12 | Every route that makes a tag | A new tag | IDs from 1000000001 | IDs from 1 | The ID tells which of the two upload stores has the tag | `TestOwnUploads` |
+| D13 | `Swarm-Cache: false` downloads, `GET /chunks` with ACT headers, `GET /feeds`, `<cid>.swarm.localhost`, and anything through bee's own port | A deferred upload whose chunks are not on the network yet | Not found until they are | Found: they wait in the node's own store | Bee answers these and can't see the envelope's store | No test |
+
 ## Failures bee doesn't survive
 
 | # | Route | Case | Envelope | Bee | Pinned by |

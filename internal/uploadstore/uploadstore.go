@@ -4,9 +4,9 @@
 
 // Package uploadstore is the envelope's own store for deferred uploads: it
 // keeps the stamped chunks of an upload on disk until they are pushed to the
-// network, and the tags that count them. It is to replace the node's upload
-// store (node.Uploads), whose interface it implements, except for pinned
-// uploads; nothing uses it yet.
+// network, and the tags that count them. It has the interface of the node's
+// upload store (node.Uploads), except for pinned uploads, which package
+// uploads adds.
 //
 // An upload is a session: its chunks are not pending until Done, and Cleanup
 // drops them. Unlike bee, which marks the tag of an unfinished upload, the

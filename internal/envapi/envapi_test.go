@@ -138,7 +138,7 @@ func TestPreStartForwardsUntilNode(t *testing.T) {
 	// The node is up: the envelope serves the chunk from it.
 	api := s.newAPI(cfg)
 	api.chunks = &fakeChunks{chunks: map[string][]byte{ch.Address().String(): ch.Data()}}
-	if !s.use(api) {
+	if !s.use(api, nil) {
 		t.Fatal("the node's router was not used")
 	}
 	fb.path = ""
@@ -153,7 +153,7 @@ func TestPreStartForwardsUntilNode(t *testing.T) {
 	if err := s.Stop(); err != nil {
 		t.Fatalf("stop: %v", err)
 	}
-	if s.use(s.newAPI(cfg)) {
+	if s.use(s.newAPI(cfg), nil) {
 		t.Fatal("a router was used after Stop")
 	}
 }

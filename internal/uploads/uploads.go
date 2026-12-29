@@ -5,7 +5,7 @@
 // Package uploads joins the envelope's own upload store and the node's into
 // one node.Uploads, so that the API can serve both: new uploads go to the
 // envelope's store, and the tags of earlier ones, in the node's store, stay
-// usable. A tag's ID tells which store has it. Nothing uses it yet.
+// usable. A tag's ID tells which store has it.
 //
 // Pins stay in the node: a pinned upload puts its chunks in the envelope's
 // store, to be pushed, and in a pin collection of the node.
@@ -33,27 +33,36 @@ const maxListSessions = 1000
 var _ node.Uploads = (*Uploads)(nil)
 
 // Uploads is the two stores as one.
-type Uploads struct {
-	own, node node.Uploads
-	pins      node.Pinning
+type Uploads struct{ o Options }
+
+// Options are what Uploads needs.
+type Options struct {
+	Own  node.Uploads // the envelope's store, opened with FirstTag
+	Node node.Uploads // the node's store
+	Pins node.Pinning // the node's pin store
+	// NewTagsInNode makes new tags, and so new uploads, go to the node's
+	// store: the envelope's is only to be emptied.
+	NewTagsInNode bool
 }
 
-// New returns the uploads in own, the envelope's store, and in those of the
-// node, whose pin store is pins.
-func New(own, ofNode node.Uploads, pins node.Pinning) *Uploads {
-	return &Uploads{own: own, node: ofNode, pins: pins}
-}
+// New returns the uploads in both stores.
+func New(o Options) *Uploads { return &Uploads{o: o} }
 
 // store returns the store that has the tag, if there is such a tag.
 func (u *Uploads) store(tagID uint64) node.Uploads {
 	if tagID >= FirstTag {
-		return u.own
+		return u.o.Own
 	}
-	return u.node
+	return u.o.Node
 }
 
-// NewSession creates a tag in the envelope's store.
-func (u *Uploads) NewSession() (storer.SessionInfo, error) { return u.own.NewSession() }
+// NewSession creates a tag in the store that takes new uploads.
+func (u *Uploads) NewSession() (storer.SessionInfo, error) {
+	if u.o.NewTagsInNode {
+		return u.o.Node.NewSession()
+	}
+	return u.o.Own.NewSession()
+}
 
 // Session returns the tag with the ID, or storage.ErrNotFound.
 func (u *Uploads) Session(tagID uint64) (storer.SessionInfo, error) {
@@ -69,15 +78,15 @@ func (u *Uploads) Upload(ctx context.Context, pin bool, tagID uint64) (storer.Pu
 	if !pin || tagID < FirstTag {
 		return u.store(tagID).Upload(ctx, pin, tagID)
 	}
-	upload, err := u.own.Upload(ctx, false, tagID)
+	upload, err := u.o.Own.Upload(ctx, false, tagID)
 	if err != nil {
 		return nil, err
 	}
-	collection, err := u.pins.NewCollection(ctx)
+	collection, err := u.o.Pins.NewCollection(ctx)
 	if err != nil {
 		return nil, errors.Join(fmt.Errorf("new pin collection: %w", err), upload.Cleanup())
 	}
-	return &pinnedSession{upload: upload, collection: collection, pins: u.pins}, nil
+	return &pinnedSession{upload: upload, collection: collection, pins: u.o.Pins}, nil
 }
 
 // ListSessions returns up to limit tags of both stores, 1000 at most, after
@@ -94,8 +103,8 @@ func (u *Uploads) ListSessions(ctx context.Context, after uint64, offset, limit 
 	offset = max(offset, 0)
 	// No more than the request needs, if one page has it all.
 	page := min(min(offset, maxListSessions)+limit, maxListSessions)
-	own := &tagReader{store: u.own, after: after, page: page}
-	ofNode := &tagReader{store: u.node, after: after, page: page}
+	own := &tagReader{store: u.o.Own, after: after, page: page}
+	ofNode := &tagReader{store: u.o.Node, after: after, page: page}
 
 	var tags []storer.SessionInfo
 	for len(tags) < limit {
