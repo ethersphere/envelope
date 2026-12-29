@@ -641,6 +641,31 @@ func TestReopen(t *testing.T) {
 	}
 }
 
+// copyStore copies the files of a store that is open, but for LevelDB's lock
+// file, which holds nothing and can't be read on Windows while it is locked.
+func copyStore(t *testing.T, from, to string) {
+	t.Helper()
+	files, err := os.ReadDir(from)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(to, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range files {
+		if f.Name() == "LOCK" {
+			continue
+		}
+		b, err := os.ReadFile(filepath.Join(from, f.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(to, f.Name()), b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 // TestCrash opens a copy of the store's files taken while it was running, as
 // a killed process leaves them.
 func TestCrash(t *testing.T) {
@@ -655,9 +680,7 @@ func TestCrash(t *testing.T) {
 	put(t, u, chunks[:20]...)
 	done(t, u, chunks[0].Address())
 	put(t, start(t, s, id), chunks[20:]...)
-	if err := os.CopyFS(filepath.Join(dir, "crashed"), os.DirFS(filepath.Join(dir, "running"))); err != nil {
-		t.Fatal(err)
-	}
+	copyStore(t, filepath.Join(dir, "running"), filepath.Join(dir, "crashed"))
 
 	crashed := open(t, filepath.Join(dir, "crashed"))
 	defer crashed.Close()
