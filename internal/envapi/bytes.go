@@ -42,6 +42,7 @@ type download struct {
 	fallback  *bool
 	timeout   *string
 	lookahead *int
+	noCache   bool // Swarm-Cache: false
 	// act is set for an ACT download: address is the encrypted reference,
 	// which act decrypts.
 	act *actDownload
@@ -99,8 +100,12 @@ func (api *Api) inProcessDownload(r *http.Request) (download, bool) {
 	if !parseDownloadHeaders(r, &req) {
 		return download{}, false
 	}
-	// Resolved last, so a request bee would refuse anyway costs no ENS lookup.
+	// Resolved last, so a request bee would refuse anyway, or that goes to it
+	// in any case, costs no ENS lookup.
 	if named {
+		if req.noCache && api.ownStore == nil {
+			return download{}, false
+		}
 		if address, ok = api.resolveName(name); !ok {
 			return download{}, false
 		}
@@ -113,14 +118,18 @@ func (api *Api) inProcessDownload(r *http.Request) (download, bool) {
 			return download{}, false
 		}
 	}
+	if req.noCache && (act != nil || !api.waits(r.Context(), address)) {
+		return download{}, false
+	}
 	req.address = address
 	return req, true
 }
 
 // parseDownloadHeaders reads the download headers bee's downloadHandler
 // reads into req. ok is false when a header is present and bee would
-// refuse it, or when Swarm-Cache turns the cache off: the node's Get
-// always caches, as the SWIP leaves caching control for later.
+// refuse it. With req.noCache the caller leaves the request to bee, unless
+// the content waits in the envelope's own store: the node's Get always
+// caches, as the SWIP leaves caching control for later.
 func parseDownloadHeaders(r *http.Request, req *download) bool {
 	ok := true
 	header := func(name string) (string, bool) {
@@ -131,7 +140,8 @@ func parseDownloadHeaders(r *http.Request, req *download) bool {
 	}
 	if v, present := header(SwarmCacheHeader); present {
 		b, err := strconv.ParseBool(v)
-		ok = ok && err == nil && b
+		ok = ok && err == nil
+		req.noCache = !b
 	}
 	if v, present := header(SwarmRedundancyLevelHeader); present {
 		n, err := strconv.ParseUint(v, 10, 8)

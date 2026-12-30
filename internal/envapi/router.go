@@ -198,7 +198,7 @@ func (api *Api) newRouter() http.Handler {
 			chunkHead.ServeHTTP(w, r)
 			return
 		}
-		if api.chunks == nil || !servedInProcess(r) {
+		if api.chunks == nil || !api.servedInProcess(r) {
 			proxy.ServeHTTP(w, r)
 			return
 		}
@@ -613,8 +613,9 @@ var proxiedChunkHeaders = []string{
 
 // servedInProcess reports whether a GET /chunks/{address} request is one the
 // envelope serves itself: a GET for a valid, non-zero hex address with none
-// of the headers in proxiedChunkHeaders.
-func servedInProcess(r *http.Request) bool {
+// of the headers in proxiedChunkHeaders. If the chunk waits in the envelope's
+// own store, Swarm-Cache makes no difference.
+func (api *Api) servedInProcess(r *http.Request) bool {
 	if r.Method != http.MethodGet {
 		return false
 	}
@@ -623,7 +624,10 @@ func servedInProcess(r *http.Request) bool {
 		return false
 	}
 	for _, h := range proxiedChunkHeaders {
-		if _, ok := r.Header[h]; ok {
+		if _, ok := r.Header[h]; !ok {
+			continue
+		}
+		if _, _, valid := headerBool(r, h); h != SwarmCacheHeader || !valid || !api.chunkWaits(r.Context(), address) {
 			return false
 		}
 	}

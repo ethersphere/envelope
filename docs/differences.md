@@ -27,7 +27,8 @@ With `--envelope-upload-store` only (off by default):
 | # | Route | Case | Envelope | Bee | Why | Pinned by |
 |---|---|---|---|---|---|---|
 | D12 | Every route that makes a tag | A new tag | IDs from 1000000001 | IDs from 1 | The ID tells which of the two upload stores has the tag | `TestOwnUploads` |
-| D13 | `Swarm-Cache: false` downloads, `GET /chunks` with ACT headers, `GET /feeds`, `<cid>.swarm.localhost`, and anything through bee's own port | A deferred upload whose chunks are not on the network yet | Not found until they are | Found: they wait in the node's own store | Bee answers these and can't see the envelope's store | No test |
+| D13 | `GET /feeds`, `GET /chunks` with ACT headers, `Swarm-Cache: false` with ACT headers, on `GET /grantee` or for a whole chunk stream, `<cid>.swarm.localhost`, and anything through bee's own port | A deferred upload whose chunks are not on the network yet | Not found until they are | Found: they wait in the node's own store | Bee answers these and can't see the envelope's store | No test |
+| D14 | `Swarm-Cache: false` downloads | Content that waits in the envelope's store | The envelope serves it; chunks of it that are elsewhere are cached | Not cached | Bee would not find it; the node's `Get` always caches, as D3 | `TestOwnUploads` |
 
 ## Failures bee doesn't survive
 

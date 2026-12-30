@@ -160,6 +160,14 @@ jobs:
           GETH: ${{ runner.temp }}/bin/geth
           NODE_LOG: ${{ runner.temp }}/node-envelope.log
           GETH_LOG: ${{ runner.temp }}/geth-envelope.log
+      - name: Suite against the envelope with its own upload store
+        if: ${{ !cancelled() }}
+        run: make test-conformance-node TARGET=envelope
+        env:
+          ENVELOPE_UPLOAD_STORE: "true"
+          GETH: ${{ runner.temp }}/bin/geth
+          NODE_LOG: ${{ runner.temp }}/node-envelope-uploads.log
+          GETH_LOG: ${{ runner.temp }}/geth-envelope-uploads.log
       - name: Upload node logs
         if: failure()
         uses: actions/upload-artifact@v7

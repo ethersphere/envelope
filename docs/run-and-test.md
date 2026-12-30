@@ -52,7 +52,9 @@ Off by default: deferred and pinned uploads go into the node's upload store and 
 
 Turning it off again sends new uploads to the node's store. A store left in the data directory is still opened, its waiting chunks are sent and its tags stay usable.
 
-What bee serves itself can't see chunks that still wait in this store, nor its tags: bee's own port, and requests the envelope leaves to bee, such as `Swarm-Cache: false` downloads, `GET /chunks` with ACT headers, `GET /feeds` and `<cid>.swarm.localhost`. They find the content once it is on the network.
+What bee serves itself can't see chunks that still wait in this store, nor its tags: bee's own port, and requests the envelope leaves to bee, such as `GET /feeds`, `GET /chunks` with ACT headers and `<cid>.swarm.localhost` (D13 in [differences.md](differences.md) has the full list). They find the content once it is on the network. `Swarm-Cache: false` downloads of waiting content are served by the envelope.
+
+`ENVELOPE_UPLOAD_STORE=true test/conformance/run.sh envelope` runs the conformance suite with the option on.
 
 ## 1. Get the code
 

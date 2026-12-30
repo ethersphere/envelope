@@ -170,3 +170,13 @@ func recordCoverage(t *testing.T, method, path string) {
 		t.Fatalf("%s: %v", envCoverage, err)
 	}
 }
+
+// skipOwnUploads skips the rest of a test that has bee read a deferred upload
+// before it is on the network: with the envelope's own upload store (run.sh
+// with ENVELOPE_UPLOAD_STORE=true) bee can't (D13 in docs/differences.md).
+func skipOwnUploads(t *testing.T) {
+	t.Helper()
+	if os.Getenv("BEE_OWN_UPLOADS") == "true" {
+		t.Skip("bee can't see the uploads that wait in the envelope's own store")
+	}
+}

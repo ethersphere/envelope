@@ -126,9 +126,24 @@ func (api *Api) headWaiting(r *http.Request) bool {
 		}
 	}
 	addr, err := swarm.ParseHexAddress(r.PathValue("address"))
-	if err != nil {
+	return err == nil && api.chunkWaits(r.Context(), addr)
+}
+
+// chunkWaits reports whether the chunk waits in the envelope's upload store.
+func (api *Api) chunkWaits(ctx context.Context, addr swarm.Address) bool {
+	if api.ownStore == nil {
 		return false
 	}
-	_, err = api.ownStore.Get(r.Context(), addr)
+	_, err := api.ownStore.Get(ctx, addr)
 	return err == nil
+}
+
+// waits reports whether the content at reference, plain or encrypted, waits
+// in the envelope's upload store, going by its root chunk. The envelope then serves a download that turns
+// the cache off, which it otherwise leaves to bee: bee would not find it.
+// Other chunks of the content that are in the node or on the network already
+// are cached then.
+func (api *Api) waits(ctx context.Context, reference swarm.Address) bool {
+	b := reference.Bytes()
+	return len(b) >= swarm.HashSize && api.chunkWaits(ctx, swarm.NewAddress(b[:swarm.HashSize]))
 }

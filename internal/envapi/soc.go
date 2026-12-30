@@ -126,13 +126,17 @@ func (api *Api) inProcessSOCGet(r *http.Request) (socGet, bool) {
 	if !ok {
 		return socGet{}, false
 	}
-	if _, err := soc.CreateAddress(id, owner); err != nil {
+	address, err := soc.CreateAddress(id, owner)
+	if err != nil {
 		return socGet{}, false
 	}
 	req := socGet{owner: owner, id: id, onlyRoot: onlyRoot, download: download{rLevel: redundancy.DefaultDownloadLevel}}
 	// Bee's downloadHandler, which joins the wrapped chunk, is not called
 	// when only the root is asked for, so those headers are not read then.
 	if !onlyRoot && !parseDownloadHeaders(r, &req.download) {
+		return socGet{}, false
+	}
+	if req.download.noCache && !api.chunkWaits(r.Context(), address) {
 		return socGet{}, false
 	}
 	return req, true

@@ -20,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ethersphere/bee/v2/pkg/api/pb"
 	"github.com/ethersphere/bee/v2/pkg/cac"
 	"github.com/ethersphere/bee/v2/pkg/node"
 	"github.com/ethersphere/bee/v2/pkg/storage"
@@ -245,6 +246,24 @@ func TestOwnUploads(t *testing.T) {
 		}
 	}
 	check()
+	noCache := func(path string) (*http.Response, []byte) {
+		t.Helper()
+		e.bee.method = ""
+		return e.do(t, http.MethodGet, path, nil, "Swarm-Cache", "false")
+	}
+	// Bee would serve these, but can't see the content yet.
+	if resp, b := noCache("/bytes/" + ref); resp.StatusCode != http.StatusOK || !bytes.Equal(b, data) || e.bee.method != "" {
+		t.Fatalf("download without the cache: got %d, %d bytes, bee got %q", resp.StatusCode, len(b), e.bee.method)
+	}
+	if resp, _ := noCache("/chunks/" + ref); resp.StatusCode != http.StatusOK || e.bee.method != "" {
+		t.Fatalf("chunk download without the cache: got %d, bee got %q", resp.StatusCode, e.bee.method)
+	}
+	for _, path := range []string{"/chunks/" + ref + ref, "/chunks/" + strings.Repeat("ab", 32), "/bytes/" + strings.Repeat("ab", 32)} {
+		if resp, _ := noCache(path); resp.Header.Get("X-From-Bee") == "" {
+			t.Fatalf("GET %s without the cache did not go to bee", path)
+		}
+	}
+	e.bee.method = ""
 	for _, path := range []string{"/chunks/", "/v1/chunks/"} {
 		if resp, _ := e.do(t, http.MethodHead, path+ref, nil, "Swarm-Cache", "false"); resp.StatusCode != http.StatusOK || e.bee.method != "" {
 			t.Fatalf("HEAD %s of a waiting chunk: got %d, bee got %q; want 200 from the envelope", path, resp.StatusCode, e.bee.method)
@@ -257,6 +276,11 @@ func TestOwnUploads(t *testing.T) {
 	close(e.chunks.open)
 	e.waitSynced(t, tag)
 	check() // from the node now
+	for _, path := range []string{"/bytes/", "/chunks/"} {
+		if resp, _ := noCache(path + ref); resp.Header.Get("X-From-Bee") == "" {
+			t.Fatalf("GET %s of sent content without the cache did not go to bee", path)
+		}
+	}
 	addr := swarm.MustParseHexAddress(ref)
 	if has, err := e.db.ChunkStore().Has(t.Context(), addr); err != nil || has {
 		t.Fatalf("chunk in the node's upload store: %t, %v", has, err)
@@ -410,6 +434,29 @@ func TestOwnUploadsStampAndBatch(t *testing.T) {
 	if resp, _ := e.do(t, http.MethodPost, "/chunks", ch.Data(), header...); resp.Header.Get("X-From-Bee") == "" {
 		t.Fatal("a malformed batch ID did not go to bee, which refuses it")
 	}
+}
+
+// TestOwnUploadsNoCache checks reads that turn the cache off for a waiting
+// single owner chunk and on a chunk stream.
+func TestOwnUploadsNoCache(t *testing.T) {
+	t.Parallel()
+	e := newOwnEnv(t)
+	e.start(t, true)
+	s := newTestSOC(t, "waiting update")
+	if resp, b := e.do(t, http.MethodPost, s.path(), s.body, "Swarm-Postage-Batch-Id", hex.EncodeToString(e.st.batch.id), "Swarm-Deferred-Upload", "true"); resp.StatusCode != http.StatusCreated {
+		t.Fatalf("upload: got %d %s", resp.StatusCode, b)
+	}
+	if resp, b := e.do(t, http.MethodGet, socGetPath(s), nil, "Swarm-Cache", "false"); resp.StatusCode != http.StatusOK || string(b) != "waiting update" {
+		t.Fatalf("got %d %s", resp.StatusCode, b)
+	}
+	other := newTestSOC(t, "never uploaded")
+	if resp, _ := e.do(t, http.MethodGet, socGetPath(other), nil, "Swarm-Cache", "false"); resp.Header.Get("X-From-Bee") == "" {
+		t.Fatal("a chunk that doesn't wait did not go to bee")
+	}
+
+	conn := mustDialStream(t, e.url, nil)
+	addr := s.chunk.Address().Bytes()
+	wantGet(t, roundTrip(t, conn, getReq(addr, pb.CacheOption_CACHE_DISABLE)), addr, pb.Status_STATUS_OK, s.chunk.Data(), "")
 }
 
 // TestOwnUploadsBroken checks a store that can't be opened: the node doesn't

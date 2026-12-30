@@ -27,6 +27,11 @@
 # is not on the contract, so only uploads use it. Nothing leaves the
 # machine: no real chain, funds or keys.
 #
+# With ENVELOPE_UPLOAD_STORE=true the envelope keeps deferred uploads in its
+# own store (--envelope-upload-store); the answers must be the same, except
+# where bee reads an upload before it is on the network (D13 in
+# docs/differences.md), which those tests skip.
+#
 # The node lists one CORS origin (CORS_ALLOWED_ORIGIN, default
 # https://allowed.example), which the CORS tests use through
 # BEE_CORS_ALLOWED_ORIGIN. Its ports differ from the defaults, so a node you
@@ -41,6 +46,7 @@ env_addr=${ENVELOPE_ADDR:-127.0.0.1:21733}
 p2p_addr=${P2P_ADDR:-127.0.0.1:21634}
 workdir=${WORKDIR:-$(mktemp -d)}
 cors_origin=${CORS_ALLOWED_ORIGIN:-https://allowed.example}
+upload_store=${ENVELOPE_UPLOAD_STORE:-false}
 log=${NODE_LOG:-$workdir/node.log}
 geth=${GETH:-}
 geth_addr=${GETH_ADDR:-127.0.0.1:21545}
@@ -174,6 +180,7 @@ fi
 	"${mode_flags[@]}" --bootnode "" \
 	--api-addr "$bee_addr" --p2p-addr "$p2p_addr" \
 	--envelope-api-addr "$env_addr" \
+	--envelope-upload-store="$upload_store" \
 	--cors-allowed-origins "$cors_origin" \
 	--verbosity debug >"$log" 2>&1 &
 node=$!
@@ -195,6 +202,13 @@ curl -sf "http://$env_addr/health" >/dev/null || {
 	tail -n 50 "$log" >&2
 	exit 1
 }
+
+# The suite can't tell which store the uploads went to, so check it here.
+if [ "$upload_store" = true ] && ! grep -aq '"own_upload_store"=true' "$log"; then
+	echo "the envelope doesn't use its own upload store (node log: $log)" >&2
+	exit 1
+fi
+export BEE_OWN_UPLOADS=$upload_store
 
 if [ -n "${HOLD:-}" ]; then
 	echo

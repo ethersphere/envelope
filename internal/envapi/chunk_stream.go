@@ -388,7 +388,7 @@ func (cs *chunkStream) handleGet(streamCtx context.Context, req *pb.GetRequest) 
 	if addr.IsEmpty() {
 		return cs.send(getResponse(req.Address, pb.Status_STATUS_BAD_REQUEST, nil, "chunk address must not be all zeros"))
 	}
-	if req.Cache == pb.CacheOption_CACHE_DISABLE {
+	if req.Cache == pb.CacheOption_CACHE_DISABLE && !cs.api.chunkWaits(streamCtx, addr) {
 		return cs.relayGet(streamCtx, req)
 	}
 

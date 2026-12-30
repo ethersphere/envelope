@@ -93,6 +93,7 @@ func (f testFeed) updateWrapping(t *testing.T, base string, index uint64, wrappe
 // a 404.
 func TestFeedLookup(t *testing.T) {
 	t.Parallel()
+	skipOwnUploads(t)
 	base := target(t)
 	f := newTestFeed(t)
 

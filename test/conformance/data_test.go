@@ -449,6 +449,7 @@ func TestACTChunk(t *testing.T) {
 	if file.status != http.StatusOK || file.body != data {
 		t.Fatalf("GET /bytes with ACT: status %d, body %q; want 200, %q", file.status, file.body, data)
 	}
+	skipOwnUploads(t)
 	chunk := do(t, base, request{path: "/chunks/" + ref, header: act})
 	if chunk.status != http.StatusBadRequest {
 		t.Fatalf("GET /chunks with ACT: status %d, body %q; want 400", chunk.status, chunk.body)
